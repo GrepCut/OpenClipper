@@ -58,7 +58,7 @@ async fn connect_database(path: PathBuf, max_connections: u32) -> Result<LocalDb
 pub fn default_database_path() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("com.openclipper.app")
+        .join(crate::infra::APP_IDENTIFIER)
         .join("clipper.sqlite3")
 }
 

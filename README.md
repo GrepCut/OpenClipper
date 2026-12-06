@@ -203,7 +203,7 @@ Open Clipper exposes local project data to AI agents over two transports (no log
 | **HTTP**  | Desktop app is running                      | `http://127.0.0.1:12742/mcp` (override with `OPEN_CLIPPER_MCP_PORT`) |
 | **Stdio** | Separate `open-clipper-mcp` process, no GUI | Full path to the staged binary (preferred in Cursor)                 |
 
-Both transports use `%APPDATA%\com.openclipper.app\clipper.sqlite3` by default. The stdio process accepts `OPEN_CLIPPER_DB_PATH` to open a different database. That override does not change the desktop app's HTTP database.
+Both transports use `%APPDATA%\com.openclipper.app\clipper.sqlite3` (macOS: `~/Library/Application Support/com.grepcut.openclipper/clipper.sqlite3`) by default. The stdio process accepts `OPEN_CLIPPER_DB_PATH` to open a different database. That override does not change the desktop app's HTTP database.
 
 **Clip picking:** In Preview, select the **MCP** tab. Call `list_projects`, then `get_project_transcript`, then `patch_ai_clips` using word indices. This mode uses an external MCP agent, has no in-app chat, and checks for clip changes about every 0.5 seconds while open. Use `get_ai_clips` to read existing selections.
 
@@ -230,7 +230,7 @@ Staging builds the executable for local use. The current installer configuration
 | Vite       | 7.x     |
 | TypeScript | 5.8.x   |
 
-Bundle identifier: `com.openclipper.app`
+Bundle identifier: `com.openclipper.app` (Windows), `com.grepcut.openclipper` (macOS)
 
 ## Reframe engine
 
@@ -320,7 +320,7 @@ The full analysis retains candidate layouts, scores, and decision reasons. The a
 
 ## Models
 
-Download speech and vocals models from the setup screen or Settings. The normal desktop cache is `%APPDATA%\com.openclipper.app\models\`.
+Download speech and vocals models from the setup screen or Settings. The normal desktop cache is `%APPDATA%\com.openclipper.app\models\` (macOS: `~/Library/Application Support/com.grepcut.openclipper/models/`).
 
 | Model | Directory name | Desktop lookup |
 | ----- | -------------- | -------------- |

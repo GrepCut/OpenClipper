@@ -64,7 +64,7 @@ async fn up(db: &DatabaseConnection) -> Result<(), DbErr> {
 fn projects_root_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("com.openclipper.app")
+        .join(crate::infra::APP_IDENTIFIER)
         .join("projects")
 }
 

@@ -1,4 +1,5 @@
 {
+  "identifier": "com.grepcut.openclipper",
   "bundle": {
     "targets": [
       "app"

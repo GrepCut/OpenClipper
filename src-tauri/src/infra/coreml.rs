@@ -61,7 +61,7 @@ fn compiled_model(package: &Path) -> Result<PathBuf, String> {
         .ok_or("Invalid Core ML package name")?;
     let cache = dirs::cache_dir()
         .ok_or("No cache directory")?
-        .join("com.openclipper.app")
+        .join(crate::infra::APP_IDENTIFIER)
         .join("coreml-native")
         .join(env!("CARGO_PKG_VERSION"))
         .join(format!("{name}-{modified}"));

@@ -94,7 +94,7 @@ fn coreml_cache_dir(model: &std::path::Path, mode: &str) -> Option<PathBuf> {
         .ok()?;
     Some(
         dirs::cache_dir()?
-            .join("com.openclipper.app")
+            .join(crate::infra::APP_IDENTIFIER)
             .join("coreml")
             .join(env!("CARGO_PKG_VERSION"))
             .join(mode)
