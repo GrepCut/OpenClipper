@@ -5,6 +5,7 @@ import { clipperTheme } from "../shared/theme.util";
 import { useClipperUi } from "../shared/use-clipper-ui.hook";
 import { open } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "../../../shared/utils/platform.util";
+import { saveFileBookmark } from "../persistence/tauri-media.util";
 import { clipperLog } from "../shared/logger.util";
 
 interface ClipperUploadProps {
@@ -64,6 +65,7 @@ export const ClipperUpload: React.FC<ClipperUploadProps> = ({
       picked: Boolean(path),
     });
     if (!path || Array.isArray(path)) return;
+    await saveFileBookmark(path);
     const name = path.split(/[\\/]/).pop() || "video.mp4";
     const file = new File([], name, { type: "video/" + (name.split(".").pop() || "mp4") }) as File & {
       path: string;

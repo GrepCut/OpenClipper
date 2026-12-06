@@ -214,6 +214,10 @@ pub fn get_open_clipper_mcp_path() -> Result<String, String> {
 }
 
 fn resolve_open_clipper_mcp_binary() -> Result<std::path::PathBuf, String> {
+    if cfg!(feature = "mas") || (cfg!(target_os = "macos") && crate::app::distribution::is_packaged()) {
+        return Err("Stdio MCP binary is not bundled in Mac App Store builds; use the local HTTP MCP URL instead.".to_string());
+    }
+
     let mcp_name = if cfg!(windows) {
         "open-clipper-mcp.exe"
     } else {

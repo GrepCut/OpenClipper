@@ -13,6 +13,14 @@ pub fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+pub fn focus_main_window(app: &tauri::AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+}
+
 #[cfg(windows)]
 pub fn apply_webview_background(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|webview| {

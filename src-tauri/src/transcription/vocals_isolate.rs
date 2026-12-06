@@ -75,13 +75,16 @@ pub fn model_dir(app: &AppHandle) -> Result<PathBuf, String> {
         return Ok(app_data);
     }
 
-    let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("public")
-        .join("models")
-        .join(MODEL_DIR_NAME);
-    if installed(&dev) {
-        return Ok(dev);
+    #[cfg(debug_assertions)]
+    {
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("public")
+            .join("models")
+            .join(MODEL_DIR_NAME);
+        if installed(&dev) {
+            return Ok(dev);
+        }
     }
 
     Ok(app_data)

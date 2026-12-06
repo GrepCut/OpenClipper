@@ -1,12 +1,13 @@
 {
   "identifier": "com.grepcut.openclipper",
   "bundle": {
+    "category": "Video",
     "targets": [
       "app"
     ],
     "createUpdaterArtifacts": false,
     "macOS": {
-      "minimumSystemVersion": "26.0",
+      "minimumSystemVersion": "15.5",
       "signingIdentity": "-",
       "files": {
         "MacOS/open-clipper-mcp": "bin/open-clipper-mcp-aarch64-apple-darwin"

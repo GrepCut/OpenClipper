@@ -27,9 +27,7 @@ export function OAuthYoutubeCallback() {
   const [errorMessage, setErrorMessage] = useState<string>("");
 
   const verifyYoutubeConnection = useCallback(async () => {
-    console.log("[YouTube Auth] Verifying YouTube connection after OAuth…");
     const statusResponse = await youtubeAuthService.checkYoutubeConnection();
-    console.log("[YouTube Auth] Verification status response", statusResponse);
     useYoutubeStore.getState().setConnections(statusResponse.connections ?? []);
 
     if (!statusResponse.connected) {
@@ -46,9 +44,6 @@ export function OAuthYoutubeCallback() {
           : "YouTube connection verification failed",
       );
     }
-    console.log("[YouTube Auth] Verification succeeded", {
-      channelTitle: statusResponse.channelTitle ?? null,
-    });
   }, []);
 
   const handleCallback = useCallback(async () => {
@@ -62,21 +57,11 @@ export function OAuthYoutubeCallback() {
         location.search,
       );
 
-      console.log("[YouTube Auth] OAuth callback started", {
-        pathname: location.pathname,
-        search: location.search,
-        ticket: ticket ? `${ticket.slice(0, 8)}…` : null,
-        callbackError,
-        returnPath,
-        isTauri: isTauri(),
-      });
-
       if (callbackError) throw new Error(callbackError);
 
       setStatus("connecting");
 
       if (isTauri() && ticket) {
-        console.log("[YouTube Auth] Exchanging desktop ticket before verification");
         await exchangeDesktopTicketIfNeeded(
           ticket,
           { completeDesktopLogin },

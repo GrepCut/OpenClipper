@@ -260,25 +260,27 @@ export function ClipperHomeMcpView() {
                 </OutlinedActionButton>
               ) : null}
             </HStack>
-            <HStack justify="space-between" align="start" gap={3}>
-              <VStack align="start" gap={0.5} minW={0}>
-                <Text fontSize="sm" color={theme.text.muted}>
-                  Stdio binary
-                </Text>
-                <Text fontFamily="mono" fontSize="sm" color={theme.text.primary} wordBreak="break-all">
-                  {stdioPath || "Unavailable"}
-                </Text>
-              </VStack>
-              {stdioPath ? (
-                <OutlinedActionButton
-                  startIcon={<Copy size={14} />}
-                  onClick={() => void handleCopy(stdioPath, "stdio path")}
-                  whiteSpace="nowrap"
-                >
-                  Copy
-                </OutlinedActionButton>
-              ) : null}
-            </HStack>
+            {stdioPath || !httpUrl ? (
+              <HStack justify="space-between" align="start" gap={3}>
+                <VStack align="start" gap={0.5} minW={0}>
+                  <Text fontSize="sm" color={theme.text.muted}>
+                    Stdio binary
+                  </Text>
+                  <Text fontFamily="mono" fontSize="sm" color={theme.text.primary} wordBreak="break-all">
+                    {stdioPath || "Unavailable"}
+                  </Text>
+                </VStack>
+                {stdioPath ? (
+                  <OutlinedActionButton
+                    startIcon={<Copy size={14} />}
+                    onClick={() => void handleCopy(stdioPath, "stdio path")}
+                    whiteSpace="nowrap"
+                  >
+                    Copy
+                  </OutlinedActionButton>
+                ) : null}
+              </HStack>
+            ) : null}
           </VStack>
           <VStack align="stretch" gap={2}>
             <HStack justify="space-between" align="center" gap={3}>

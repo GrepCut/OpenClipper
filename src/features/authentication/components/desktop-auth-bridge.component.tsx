@@ -62,23 +62,20 @@ export function DesktopAuthBridge() {
       return;
     }
 
-    const deepLinkApi = (window as Window & { __TAURI__?: { deepLink?: unknown } })
-      .__TAURI__?.deepLink as { onOpenUrl?: unknown } | undefined;
-    if (typeof deepLinkApi?.onOpenUrl !== "function") {
-      console.warn(
-        "[DesktopAuthBridge] deepLink.onOpenUrl unavailable: OAuth redirect may not work",
-      );
-      return;
-    }
-
+    let cancelled = false;
     let dispose = () => {};
     void listenToDesktopDeepLinks((urls) => {
       navigateToDeepLink(urls, navigate, currentPathRef.current);
     }).then((unlisten) => {
+      if (cancelled) {
+        unlisten();
+        return;
+      }
       dispose = unlisten;
     });
 
     return () => {
+      cancelled = true;
       dispose();
     };
   }, [navigate]);

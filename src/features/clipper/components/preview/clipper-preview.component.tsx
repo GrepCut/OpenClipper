@@ -9,8 +9,10 @@ import { CLIPPER_TRIMMED_SEGMENT_FILE } from "../../platform/native-source.util"
 import {
   buildClipperStudioImport,
   openClipInStudio,
+  openStudioUrl,
   type OpenInStudioProgress,
 } from "../../lib/studio-import/build-studio-import.util";
+import { isTauri } from "../../../../shared/utils/platform.util";
 import type { ClipperStudioImport } from "../../lib/studio-import/clipper-studio-import.types";
 import { readClipperSmartCropAnalysis } from "../../persistence/project-data-files.util";
 import { CLIPPER_FORMAT_DEFS } from "../../shared/formats.util";
@@ -48,6 +50,7 @@ export const ClipperPreview: React.FC<ClipperPreviewProps> = (props) => {
   const [activeSettingsPanel, setActiveSettingsPanel] = useState<ClipperSettingsDrawerPanel | null>(null);
   const [openingInStudio, setOpeningInStudio] = useState(false);
   const [studioOpenProgress, setStudioOpenProgress] = useState<OpenInStudioProgress | null>(null);
+  const [studioReadyUrl, setStudioReadyUrl] = useState<string | null>(null);
   const openingInStudioRef = useRef(false);
 
   useEffect(() => {
@@ -139,6 +142,7 @@ export const ClipperPreview: React.FC<ClipperPreviewProps> = (props) => {
 
           openingInStudioRef.current = true;
           started = true;
+          setStudioReadyUrl(null);
           setOpeningInStudio(true);
           setStudioOpenProgress({ phase: "preparing", ratio: 0 });
 
@@ -180,10 +184,16 @@ export const ClipperPreview: React.FC<ClipperPreviewProps> = (props) => {
             );
             return;
           }
-          await openClipInStudio(manifest, {
+          const isMacDesktop =
+            isTauri() && /Mac/i.test(navigator.platform || navigator.userAgent);
+          const result = await openClipInStudio(manifest, {
             projectId,
             onProgress: setStudioOpenProgress,
+            openInBrowser: !isMacDesktop,
           });
+          if (isMacDesktop) {
+            setStudioReadyUrl(result.url);
+          }
         } catch {
         } finally {
           if (started) {
@@ -267,8 +277,18 @@ export const ClipperPreview: React.FC<ClipperPreviewProps> = (props) => {
       />
 
       <OpenInStudioProgressModal
-        isOpen={openingInStudio}
+        isOpen={openingInStudio || Boolean(studioReadyUrl)}
         progress={studioOpenProgress}
+        readyUrl={studioReadyUrl}
+        onClose={() => setStudioReadyUrl(null)}
+        onOpenInBrowser={(url) => {
+          void openStudioUrl(url).catch((error: unknown) => {
+            appToast.error(
+              "Could not open browser",
+              error instanceof Error ? error.message : String(error),
+            );
+          });
+        }}
       />
 
       <ClipperSettingsDrawer

@@ -189,7 +189,7 @@ export function buildStudioImportUrl(
   return `${base}/from-clipper?${params.toString()}`;
 }
 
-async function openStudioUrl(url: string): Promise<void> {
+export async function openStudioUrl(url: string): Promise<void> {
   if (isTauri()) {
     try {
       await openUrl(url);
@@ -255,6 +255,7 @@ export function rebaseManifestForStudioClip(
 export interface OpenClipInStudioOptions {
   projectId?: string;
   onProgress?: (progress: OpenInStudioProgress) => void;
+  openInBrowser?: boolean;
 }
 
 const PHASE_RANGES: Record<OpenInStudioPhase, { start: number; end: number }> = {
@@ -279,7 +280,7 @@ function mapPhaseProgress(
 export async function openClipInStudio(
   manifest: ClipperStudioImport,
   options?: OpenClipInStudioOptions,
-): Promise<void> {
+): Promise<{ url: string }> {
   const fileName = manifest.manifestFileName || DEFAULT_STUDIO_IMPORT_MANIFEST_NAME;
   let resolved = manifest;
   const projectId = options?.projectId?.trim();
@@ -337,13 +338,16 @@ export async function openClipInStudio(
     report("opening", 0);
     const clipperPort = await resolveClipperLocalHttpPort();
     const url = buildStudioImportUrl(resolved, { projectId, clipperPort });
-    await openStudioUrl(url);
+    if (options?.openInBrowser !== false) {
+      await openStudioUrl(url);
+      appToast.success(
+        "Opening Studio",
+        "Import starts automatically while Open Clipper is running.",
+      );
+    }
     report("opening", 1);
 
-    appToast.success(
-      "Opening Studio",
-      "Import starts automatically while Open Clipper is running.",
-    );
+    return { url };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     appToast.error("Could not open Studio", message);

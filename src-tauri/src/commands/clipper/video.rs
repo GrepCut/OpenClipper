@@ -6,12 +6,14 @@ use tauri::{command, AppHandle, Manager, State, WebviewWindow};
 #[command]
 pub fn start_clipper_media_repair(
     app: AppHandle, webview: WebviewWindow, jobs: State<'_, NativeJobRegistry>,
+    bookmarks: State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,
     session_id: String, job_id: String, project_id: String, file_path: String,
 ) -> Result<(), String> {
     #[cfg(not(any(windows, target_os = "macos")))]
-    { let _ = (app, webview, jobs, session_id, job_id, project_id, file_path); Err("Media recovery is unavailable on this platform.".into()) }
+    { let _ = (app, webview, jobs, bookmarks, session_id, job_id, project_id, file_path); Err("Media recovery is unavailable on this platform.".into()) }
     #[cfg(any(windows, target_os = "macos"))]
     {
+        let resolved_path = bookmarks.ensure_access(std::path::Path::new(&file_path));
         let directory = crate::clipper::data::clipper_project_data_dir(&app, &project_id)?;
         let cancelled = jobs.register(&session_id, &job_id)?;
         let registry = jobs.inner().clone();
@@ -21,7 +23,7 @@ pub fn start_clipper_media_repair(
             let result = tauri::async_runtime::spawn_blocking(move || {
                 let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
                 crate::video::ffmpeg::compatible_media::prepare(
-                    std::path::Path::new(&file_path), &directory, &cancelled,
+                    &resolved_path, &directory, &cancelled,
                     |ratio| {
                         if ratio == 1.0 || last.elapsed().as_millis() >= 250 {
                             task_emitter.progress(&serde_json::json!({"ratio": ratio}))?;
@@ -56,7 +58,12 @@ pub fn start_clipper_winml_analysis(
     app_handle: AppHandle,
     webview: WebviewWindow,
     jobs: State<'_, NativeJobRegistry>,
+    bookmarks: State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,
 ) -> Result<(), String> {
+    let file_path = bookmarks
+        .ensure_access(std::path::Path::new(&file_path))
+        .to_string_lossy()
+        .into_owned();
     let resource_dir = app_handle.path().resource_dir();
     #[cfg(target_os = "macos")]
     let resource_dir = resource_dir.or_else(|error| {
@@ -203,7 +210,15 @@ pub fn cancel_clipper_native_job(
 }
 
 #[command]
-pub async fn snap_clipper_to_keyframe(file_path: String, start_time: f64) -> Result<f64, String> {
+pub async fn snap_clipper_to_keyframe(
+    file_path: String,
+    start_time: f64,
+    bookmarks: State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,
+) -> Result<f64, String> {
+    let file_path = bookmarks
+        .ensure_access(std::path::Path::new(&file_path))
+        .to_string_lossy()
+        .into_owned();
     tokio::task::spawn_blocking(move || snap_to_keyframe_blocking(file_path, start_time))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
@@ -214,7 +229,12 @@ pub async fn extract_clipper_segment(
     file_path: String,
     start_time: f64,
     end_time: f64,
+    bookmarks: State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,
 ) -> Result<tauri::ipc::Response, String> {
+    let file_path = bookmarks
+        .ensure_access(std::path::Path::new(&file_path))
+        .to_string_lossy()
+        .into_owned();
     let bytes = tokio::task::spawn_blocking(move || {
         extract_clipper_segment_blocking(file_path, start_time, end_time)
     })

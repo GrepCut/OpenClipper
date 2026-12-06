@@ -8,7 +8,10 @@ const mode = process.argv[2];
 const mac = process.platform === "darwin";
 const windows = process.platform === "win32";
 const signedRelease = process.argv.includes("--signed-release");
-const forwardedArgs = process.argv.slice(3).filter((arg) => arg !== "--signed-release");
+const masBuild = process.argv.includes("--mas");
+const forwardedArgs = process.argv
+  .slice(3)
+  .filter((arg) => arg !== "--signed-release" && arg !== "--mas");
 
 if (!mode || !["build", "dev"].includes(mode)) {
   console.error("Usage: node scripts/run-tauri.mjs <build|dev> [args...]");
@@ -58,7 +61,16 @@ const hasUpdaterConfig = Boolean(updaterPubkey) && Boolean(updaterEndpoint);
 
 const skipsBundle = forwardedArgs.includes("--no-bundle");
 
-const publishingBuild = mode === "build" && !skipsBundle && (windows || signedRelease);
+if (masBuild && !mac) {
+  console.error("The --mas build is only supported on macOS.");
+  process.exit(1);
+}
+if (masBuild && signedRelease) {
+  console.error("Cannot combine --mas with --signed-release.");
+  process.exit(1);
+}
+
+const publishingBuild = mode === "build" && !skipsBundle && !masBuild && (windows || signedRelease);
 const adHocRelease = mac && publishingBuild && process.env.OPEN_CLIPPER_MACOS_AD_HOC === "1";
 const appleId = ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID"];
 const appleApi = ["APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_KEY_PATH"];
@@ -157,7 +169,35 @@ if (mac) {
     console.error(error.message);
     process.exit(1);
   }
-  if (publishingBuild) {
+  if (masBuild) {
+    overlay.build = {
+      ...overlay.build,
+      beforeBuildCommand: "npm run build:tauri",
+    };
+    overlay.bundle.createUpdaterArtifacts = false;
+    overlay.bundle.macOS = {
+      ...overlay.bundle.macOS,
+      signingIdentity: null,
+      hardenedRuntime: false,
+      files: {
+        "MacOS/open-clipper-mcp": null,
+      },
+    };
+    for (const variable of [
+      "OPEN_CLIPPER_UPDATER_PUBKEY",
+      "OPEN_CLIPPER_UPDATER_ENDPOINT",
+      "TAURI_SIGNING_PRIVATE_KEY",
+      "TAURI_SIGNING_PRIVATE_KEY_PATH",
+      "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
+      ...appleId,
+      ...appleApi,
+      "APPLE_CERTIFICATE",
+      "APPLE_CERTIFICATE_PASSWORD",
+      "APPLE_SIGNING_IDENTITY",
+    ]) {
+      delete childEnv[variable];
+    }
+  } else if (publishingBuild) {
     overlay.bundle.createUpdaterArtifacts = true;
     overlay.bundle.macOS.signingIdentity = adHocRelease ? "-" : null;
     overlay.bundle.macOS.hardenedRuntime = !adHocRelease;
@@ -173,15 +213,34 @@ if (mac) {
     delete childEnv.OPEN_CLIPPER_UPDATER_ENDPOINT;
   }
 }
-if (hasUpdaterConfig && (!mac || publishingBuild)) {
+if (hasUpdaterConfig && !masBuild && (!mac || publishingBuild)) {
   overlay.plugins = { updater: { pubkey: updaterPubkey, endpoints: [updaterEndpoint] } };
 }
 
-const tauriArgs = [mode, "--config", JSON.stringify(overlay), ...forwardedArgs];
+const tauriArgs = [mode, "--config", JSON.stringify(overlay)];
+if (masBuild) {
+  if (mode === "build") tauriArgs.push("--no-sign");
+  tauriArgs.push("--features", "mas");
+}
+const cargoSeparatorIndex = forwardedArgs.indexOf("--");
+if (masBuild) {
+  if (cargoSeparatorIndex === -1) {
+    tauriArgs.push(...forwardedArgs, "--", "--no-default-features");
+  } else {
+    tauriArgs.push(
+      ...forwardedArgs.slice(0, cargoSeparatorIndex),
+      "--",
+      "--no-default-features",
+      ...forwardedArgs.slice(cargoSeparatorIndex + 1),
+    );
+  }
+} else {
+  tauriArgs.push(...forwardedArgs);
+}
 if (publishingBuild) warnIfReleaseVersionWasNotPrepared();
 
 // Upload only for packaged releases; local preview builds keep their own artifacts.
-if (publishingBuild && childEnv.SENTRY_AUTH_TOKEN?.trim()
+if ((publishingBuild || masBuild) && childEnv.SENTRY_AUTH_TOKEN?.trim()
   && childEnv.OPEN_CLIPPER_SENTRY_UPLOAD !== "0") {
   childEnv.OPEN_CLIPPER_SENTRY_UPLOAD = "1";
 }

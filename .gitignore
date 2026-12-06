@@ -77,6 +77,9 @@ src-tauri/tauri.updater.generated.json
 
 # Generated Microsoft Store packages
 packaging/msix/out/
+packaging/mas/out/
+packaging/keys/
+*.provisionprofile
 
 # Staged Windows ML runtime DLLs (scripts/stage-windows-runtime-dlls.mjs)
 src-tauri/resources/win-runtime/*

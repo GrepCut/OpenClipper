@@ -127,6 +127,7 @@ export function CaptionPresetPreview({
 
   return (
     <Box
+      w="full"
       h={
         compact ? { base: "52px", md: "56px" } : { base: "164px", md: "192px" }
       }
@@ -140,7 +141,14 @@ export function CaptionPresetPreview({
         width={width}
         height={height}
         aria-hidden="true"
-        style={{ display: "block", height: "100%", width: "100%" }}
+        style={{
+          display: "block",
+          height: "100%",
+          width: "auto",
+          maxWidth: "100%",
+          aspectRatio: `${width} / ${height}`,
+          objectFit: "contain",
+        }}
       />
     </Box>
   );

@@ -18,7 +18,7 @@ export function configureMacBuild(root, env, overlay) {
     FFMPEG_DIR: join(deps, "ffmpeg"),
     LIBCLANG_PATH: env.LIBCLANG_PATH || resolve(clang, "..", "..", "lib"),
     SHERPA_ONNX_LIB_DIR: join(deps, "sherpa", "lib"),
-    MACOSX_DEPLOYMENT_TARGET: "26.0",
+    MACOSX_DEPLOYMENT_TARGET: "15.5",
   });
   overlay.bundle.resources = { [join(deps, "FFmpeg-LICENSE.txt")]: "FFmpeg-LICENSE.txt" };
   const runtime = join(deps, "runtime");

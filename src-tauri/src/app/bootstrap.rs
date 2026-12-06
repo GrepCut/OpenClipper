@@ -1,6 +1,8 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use crate::app::{distribution, protocols, window};
+#[cfg(any(windows, target_os = "linux"))]
+use crate::app::distribution;
+use crate::app::{protocols, window};
 use crate::invoke_handler;
 use crate::storage::database;
 use crate::transcription::ParakeetService;
@@ -15,25 +17,26 @@ pub fn run() {
             .targets([Target::new(TargetKind::Stderr)])
             .build(),
     );
-    #[cfg(desktop)]
+    #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.set_focus(); }
+        window::focus_main_window(app);
     }));
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
-    #[cfg(desktop)]
-    let builder = if distribution::is_packaged() {
-        builder
-    } else {
+    #[cfg(all(desktop, feature = "updater"))]
+    let builder = if crate::commands::app_updates::should_register_updater_plugin() {
         builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
     };
     protocols::register(builder)
         .manage(NativeJobRegistry::default())
-        .manage(crate::commands::app_updates::PendingUpdate(Mutex::new(None)))
+        .manage(crate::commands::app_updates::PendingUpdate::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(invoke_handler!())
         .setup(|app| {
+            app.manage(crate::infra::sandbox_bookmarks::SandboxBookmarkStore::load(app.handle()));
             app.manage(ParakeetService::new(app.handle().clone()));
             let local_db = tauri::async_runtime::block_on(database::initialize_database(app.handle())).map_err(std::io::Error::other)?;
             let recovery = crate::clipper::data::clipper_projects_root(app.handle()).and_then(|root| {
@@ -101,6 +104,36 @@ pub fn run() {
             window::show_main_window(app.handle());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Tauri application")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            match event {
+                tauri::RunEvent::Opened { urls } => {
+                    let summary: Vec<String> = urls
+                        .iter()
+                        .map(|url| {
+                            format!(
+                                "{}://{}{}",
+                                url.scheme(),
+                                url.host_str().unwrap_or(""),
+                                url.path()
+                            )
+                        })
+                        .collect();
+                    log::info!("Received macOS deep link(s): {summary:?}");
+                    window::focus_main_window(app);
+                }
+                tauri::RunEvent::Exit => {
+                    if let Some(bookmarks) =
+                        app.try_state::<crate::infra::sandbox_bookmarks::SandboxBookmarkStore>()
+                    {
+                        bookmarks.release_all();
+                    }
+                }
+                _ => {}
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

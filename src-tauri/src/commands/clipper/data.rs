@@ -266,12 +266,17 @@ pub async fn stage_clipper_studio_import(
 #[tauri::command]
 pub async fn extract_clipper_segment_to_project_data(
     app: AppHandle,
+    bookmarks: tauri::State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,
     project_id: String,
     file_path: String,
     start_time: f64,
     end_time: f64,
 ) -> Result<String, String> {
-    extract_segment_to_project_data(&app, &project_id, file_path, start_time, end_time).await
+    let resolved_path = bookmarks
+        .ensure_access(std::path::Path::new(&file_path))
+        .to_string_lossy()
+        .into_owned();
+    extract_segment_to_project_data(&app, &project_id, resolved_path, start_time, end_time).await
 }
 
 #[tauri::command]

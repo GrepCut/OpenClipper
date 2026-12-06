@@ -1,7 +1,7 @@
 import { openDB, type IDBPDatabase } from "idb";
 import { isTauri } from "../../../shared/utils/platform.util";
 import { pathBackedFile } from "../platform/native-source.util";
-import { resolvePlayableMediaUrl } from "./tauri-media.util";
+import { resolvePlayableMediaSource, saveFileBookmark } from "./tauri-media.util";
 
 type LocalMediaSourceRecord = {
   kind: "tauri-path";
@@ -58,6 +58,7 @@ export async function rememberLocalMediaSource(
   nativePath: string,
 ): Promise<void> {
   if (!nativePath || !isTauri()) return;
+  await saveFileBookmark(nativePath);
   await storeLocalMediaSource(assetId, {
     kind: "tauri-path",
     fileName,
@@ -66,21 +67,31 @@ export async function rememberLocalMediaSource(
   });
 }
 
-export async function resolveOrPromptLocalMediaSourceAsFile(item: {
+export async function resolveCachedLocalMediaSourceAsFile(item: {
   id: string;
   name: string;
 }): Promise<File | null> {
   const cached = await getLocalMediaSource(item.id);
   if (cached?.path && isTauri()) {
     try {
-      await resolvePlayableMediaUrl(cached.path);
-      return pathBackedFile(cached.path, item.name);
+      const { resolvedPath } = await resolvePlayableMediaSource(cached.path);
+      const effectivePath = resolvedPath ?? cached.path;
+      if (effectivePath !== cached.path) {
+        void rememberLocalMediaSource(item.id, item.name, effectivePath).catch(() => {});
+      }
+      return pathBackedFile(effectivePath, item.name);
     } catch (error) {
-      // Reuse the existing source picker when a remembered file was moved/deleted.
+      // Fall back to trimmed segment or picker when a remembered file was moved/deleted/sandboxed.
       if (!/missing|inaccessible|Cannot resolve media path|Media path is not a file/i.test(String(error))) throw error;
     }
   }
+  return null;
+}
 
+export async function promptLocalMediaSourceAsFile(item: {
+  id: string;
+  name: string;
+}): Promise<File | null> {
   if (!isTauri()) return null;
 
   const { open } = await import("@tauri-apps/plugin-dialog");
@@ -93,4 +104,13 @@ export async function resolveOrPromptLocalMediaSourceAsFile(item: {
 
   await rememberLocalMediaSource(item.id, item.name, selected);
   return pathBackedFile(selected, item.name);
+}
+
+export async function resolveOrPromptLocalMediaSourceAsFile(item: {
+  id: string;
+  name: string;
+}): Promise<File | null> {
+  const cached = await resolveCachedLocalMediaSourceAsFile(item);
+  if (cached) return cached;
+  return promptLocalMediaSourceAsFile(item);
 }

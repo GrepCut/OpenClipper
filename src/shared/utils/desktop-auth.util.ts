@@ -59,6 +59,20 @@ export const openExternalAuthUrl = async (url: string): Promise<void> => {
 };
 
 export const getCurrentDesktopDeepLinks = async (): Promise<string[]> => {
+  if (!isTauri()) {
+    return [];
+  }
+
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const urls = await invoke<string[] | null>("plugin:deep-link|get_current");
+    if (Array.isArray(urls)) {
+      return urls;
+    }
+  } catch (error) {
+    console.warn("[desktop-auth] plugin:deep-link|get_current failed, trying global API", error);
+  }
+
   const deepLink = getDeepLinkApi();
   if (typeof deepLink?.getCurrent !== "function") {
     return [];
@@ -71,6 +85,21 @@ export const getCurrentDesktopDeepLinks = async (): Promise<string[]> => {
 export const listenToDesktopDeepLinks = async (
   handler: DeepLinkHandler,
 ): Promise<() => void> => {
+  if (!isTauri()) {
+    return () => {};
+  }
+
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    return await listen<string[]>("deep-link://new-url", (event) => {
+      if (Array.isArray(event.payload) && event.payload.length > 0) {
+        handler(event.payload);
+      }
+    });
+  } catch (error) {
+    console.warn("[desktop-auth] deep-link://new-url listener failed, trying global API", error);
+  }
+
   const deepLink = getDeepLinkApi();
   if (typeof deepLink?.onOpenUrl !== "function") {
     return () => {};
@@ -90,7 +119,7 @@ export const parseDesktopDeepLink = (
 ): { route: string; search: string } | null => {
   try {
     const url = new URL(rawUrl);
-    if (url.protocol !== `${DESKTOP_DEEP_LINK_SCHEME}:`) {
+    if (url.protocol.toLowerCase() !== `${DESKTOP_DEEP_LINK_SCHEME}:`) {
       return null;
     }
 

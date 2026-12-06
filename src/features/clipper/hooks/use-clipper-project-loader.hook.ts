@@ -6,6 +6,7 @@ import {
   initClipperProjectSync,
   loadClipperSourceMediaFile,
 } from "../persistence/bootstrap.util";
+import type { ClipperRestoredTrimmedSegment } from "../persistence/project-data-files.util";
 import { getClipperMetadataFromProject } from "../persistence/metadata-autosave.util";
 import { cleanYouTubeSources } from "../persistence/youtube-import.util";
 import type { ClipperProjectMetadata } from "../persistence/project-metadata.util";
@@ -52,6 +53,7 @@ export interface ClipperLoadedProject {
   steps: ClipperPipelineStepRecord[];
   resumePlan: ClipperResumePlan;
   faceAnalysis: ClipperFaceAnalysisRecord | null;
+  restoredTrimmedSegment?: ClipperRestoredTrimmedSegment | null;
 }
 
 const INITIAL_LOADING_STATUS = simpleLoadingStatus("Opening clip project…");
@@ -170,6 +172,10 @@ export function useClipperProjectLoader(project: Project, token: string | null) 
           token ?? "",
           metadata.sourceMediaFileId,
           {
+            trimmedFallbackRange:
+              resumePlan.target === "restoring" && range.clipEnd != null
+                ? { clipStart: range.clipStart, clipEnd: range.clipEnd }
+                : null,
             onPhase: async (message, detail) => {
               if (isStale()) return;
               if (!isRestoreFlow) {
@@ -283,6 +289,7 @@ export function useClipperProjectLoader(project: Project, token: string | null) 
             steps,
             resumePlan,
             faceAnalysis,
+            restoredTrimmedSegment: source.restoredTrimmedSegment ?? null,
           });
           setPhase("ready");
         }

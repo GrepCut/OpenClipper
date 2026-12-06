@@ -30,6 +30,7 @@ fn registry() -> &'static Mutex<HashMap<String, PathBuf>> {
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredMediaSource {
     url: String,
+    resolved_path: String,
 }
 
 fn register_canonical(path: &Path) -> Result<RegisteredMediaSource, String> {
@@ -40,7 +41,16 @@ fn register_canonical(path: &Path) -> Result<RegisteredMediaSource, String> {
         return Err(format!("Media path is not a file: {}", canonical.display()));
     }
 
+    File::open(&canonical).map_err(|error| {
+        format!(
+            "Media file is inaccessible '{}': {}",
+            canonical.display(),
+            error
+        )
+    })?;
+
     let token = make_token(&canonical)?;
+    let resolved_path = canonical.to_string_lossy().into_owned();
     registry()
         .lock()
         .map_err(|error| error.to_string())?
@@ -48,12 +58,24 @@ fn register_canonical(path: &Path) -> Result<RegisteredMediaSource, String> {
 
     Ok(RegisteredMediaSource {
         url: media_url(&token),
+        resolved_path,
     })
 }
 
 #[tauri::command]
-pub fn register_media_source(path: String) -> Result<RegisteredMediaSource, String> {
-    register_canonical(Path::new(&path))
+pub fn register_media_source(
+    path: String,
+    bookmarks: tauri::State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,
+) -> Result<RegisteredMediaSource, String> {
+    let effective_path = bookmarks.ensure_access(Path::new(&path));
+    let registered = register_canonical(&effective_path)?;
+    if let Err(error) = bookmarks.save_bookmark_if_missing(&effective_path) {
+        log::warn!(
+            "Could not persist sandbox bookmark for '{}': {error}",
+            effective_path.display()
+        );
+    }
+    Ok(registered)
 }
 
 pub fn media_protocol_handler(request: Request<Vec<u8>>) -> Response<Vec<u8>> {

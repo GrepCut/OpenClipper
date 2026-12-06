@@ -15,6 +15,7 @@ macro_rules! invoke_handler {
             crate::commands::clipper::video::snap_clipper_to_keyframe,
             crate::commands::clipper::video::extract_clipper_segment,
             crate::infra::media_protocol::register_media_source,
+            crate::infra::sandbox_bookmarks::save_file_bookmark,
             crate::commands::clipper::data::open_clipper_projects_dir,
             crate::commands::clipper::data::ensure_clipper_project_data_dir,
             crate::commands::clipper::data::commit_clipper_prepared_range,

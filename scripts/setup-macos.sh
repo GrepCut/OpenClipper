@@ -43,7 +43,7 @@ fetch "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.4/$sherpa.t
 tar -xf "$work/ffmpeg.tar.xz" -C "$work"
 tar -xf "$work/sherpa.tar.bz2" -C "$work"
 mkdir -p "$work/output"
-export MACOSX_DEPLOYMENT_TARGET=26.0
+export MACOSX_DEPLOYMENT_TARGET=15.5
 (
   cd "$work/$ffmpeg"
   ./configure --prefix="$work/output/ffmpeg" --enable-shared --disable-static \

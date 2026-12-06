@@ -60,7 +60,7 @@ export function DeleteAccountModal({ isOpen, onClose }: DeleteAccountModalProps)
       ) {
         appToast.error(
           "Subscription still active",
-          "We could not cancel your Paddle subscription automatically. Cancel it in your billing portal first, then try again.",
+          "We could not cancel your active subscription automatically. Cancel your active subscription first, then try again.",
         );
         return;
       }
@@ -98,7 +98,7 @@ export function DeleteAccountModal({ isOpen, onClose }: DeleteAccountModalProps)
         <StyledAlert
           status="warning"
           title="Active subscription"
-          description="If you have a Paddle subscription, it will be canceled immediately as part of account deletion."
+          description="If you have an active subscription, it will be canceled immediately as part of account deletion."
         />
 
         <StyledAlert

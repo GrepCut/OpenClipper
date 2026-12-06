@@ -141,16 +141,37 @@ const SpeedLinesFront = () => {
   );
 };
 
+const APPLE_SIGN_IN_CACHE_KEY = "openclipper_apple_sign_in_enabled";
+
+function initialAppleSignInEnabled(): boolean {
+  if (!isTauri()) return false;
+  try {
+    const cached = localStorage.getItem(APPLE_SIGN_IN_CACHE_KEY);
+    if (cached === "true") return true;
+    if (cached === "false") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return /Mac/i.test(navigator.platform || navigator.userAgent);
+}
+
 function AuthPageContent() {
   const location = useLocation();
-  const [appleEnabled, setAppleEnabled] = useState(false);
+  const [appleEnabled, setAppleEnabled] = useState(initialAppleSignInEnabled);
   const [openingApple, setOpeningApple] = useState(false);
 
   useEffect(() => {
     if (!isTauri()) return;
     const controller = new AbortController();
     void authService.appleSignInEnabled(controller.signal)
-      .then(setAppleEnabled)
+      .then((enabled) => {
+        setAppleEnabled(enabled);
+        try {
+          localStorage.setItem(APPLE_SIGN_IN_CACHE_KEY, String(enabled));
+        } catch {
+          // ignore storage errors
+        }
+      })
       .catch(() => {
         if (!controller.signal.aborted) setAppleEnabled(false);
       });
@@ -223,33 +244,72 @@ function AuthPageContent() {
             Log in to continue working on your projects.
           </Text>
 
-          <Flex direction="column" gap={3} maxW={appleEnabled ? "375px" : undefined} mx="auto" mb={12}>
+          <Flex direction="column" gap={3.5} maxW="380px" mx="auto" mb={12}>
             <MainButton
               onClick={handleGoogleLogin}
               width="100%"
               size="lg"
-              height="64px"
-              fontSize="xl"
-              _hover={{ transform: "translateY(-2px)" }}
+              height="60px"
+              px={6}
+              borderRadius="2xl"
+              fontSize="19px"
+              fontWeight="600"
+              bg="#1c1c20"
+              border="1px solid"
+              borderColor="whiteAlpha.200"
+              _hover={{
+                bg: "#26262c",
+                transform: "translateY(-2px)",
+              }}
             >
-              <Chrome size={32} style={{ marginRight: 12 }} />
-              Continue with Google
+              <Flex align="center" gap={3} w="228px" textAlign="left">
+                <Flex w="24px" h="24px" align="center" justify="center" flexShrink={0}>
+                  <Chrome size={22} />
+                </Flex>
+                <Text as="span">Continue with Google</Text>
+              </Flex>
             </MainButton>
             {appleEnabled && (
               <Button
                 type="button"
-                aria-label="Sign in with Apple"
+                aria-label="Continue with Apple"
                 onClick={() => void handleAppleLogin()}
                 disabled={openingApple}
-                variant="plain"
                 width="100%"
-                height="auto"
-                p={0}
-                borderRadius="12px"
+                height="60px"
+                px={6}
+                borderRadius="2xl"
+                bg="#ffffff"
+                color="#000000"
+                fontFamily='-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif'
+                fontSize="19px"
+                fontWeight="600"
+                letterSpacing="-0.01em"
+                display="inline-flex"
+                alignItems="center"
+                justifyContent="center"
+                transition="all 0.2s"
                 _focusVisible={{ outline: "2px solid white", outlineOffset: "3px" }}
-                _hover={{ filter: "brightness(0.92)" }}
+                _hover={{
+                  bg: "#f2f2f2",
+                  transform: "translateY(-2px)",
+                  _disabled: { transform: "none" },
+                }}
+                _active={{ transform: "translateY(0)" }}
               >
-                <Image src={asset("/sign-in-with-apple.png")} alt="" w="100%" />
+                <Flex align="center" gap={3} w="228px" textAlign="left">
+                  <Flex w="24px" h="24px" align="center" justify="center" flexShrink={0}>
+                    <svg
+                      viewBox="-16 -16 846 1032"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      style={{ width: "18px", height: "22px", display: "block", transform: "translateY(-1px)" }}
+                    >
+                      <path d="M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76.5 0-103.7 40.8-165.9 40.8s-105.6-57-155.5-127C46.7 790.7 0 663 0 541.8c0-194.4 126.4-297.5 250.8-297.5 66.1 0 121.2 43.4 162.7 43.4 39.5 0 101.1-46 176.3-46 28.5 0 130.9 2.6 198.3 99.2zm-234-181.5c31.1-36.9 53.1-88.1 53.1-139.3 0-7.1-.6-14.3-1.9-20.1-50.6 1.9-110.8 33.7-147.1 75.8-28.5 32.4-55.1 83.6-55.1 135.5 0 7.8 1.3 15.6 1.9 18.1 3.2.6 8.4 1.3 13.6 1.3 45.4 0 102.5-30.4 135.5-71.3z" />
+                    </svg>
+                  </Flex>
+                  <Text as="span">Continue with Apple</Text>
+                </Flex>
               </Button>
             )}
           </Flex>

@@ -23,7 +23,6 @@
     "dialog:allow-save",
     "dialog:default",
     "opener:allow-reveal-item-in-dir",
-    "updater:default",
     "deep-link:default",
     {
       "identifier": "opener:allow-open-url",

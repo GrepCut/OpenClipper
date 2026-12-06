@@ -73,8 +73,8 @@ export function DeleteAccountSection() {
                 Danger zone
               </SecondaryMainTitle>
               <Text fontSize="sm" color={theme.text.muted} lineHeight="1.65">
-                Permanently delete your account and all associated data. Active
-                Paddle subscriptions are canceled immediately during deletion.
+                Permanently delete your account and all associated data. Any
+                active subscription is canceled immediately during deletion.
               </Text>
             </VStack>
 

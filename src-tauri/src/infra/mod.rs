@@ -5,6 +5,7 @@ pub mod media_protocol;
 pub mod model_cache;
 pub mod model_download;
 pub mod ort_runtime;
+pub mod sandbox_bookmarks;
 
 /// Must match `identifier` in tauri.conf.json / tauri.macos.conf.json.
 #[cfg(target_os = "macos")]

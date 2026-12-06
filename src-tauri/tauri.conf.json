@@ -51,22 +51,12 @@
           "openclipper"
         ]
       }
-    },
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUwMzExQjE1OEIwQjQ5NzgKUldSNFNRdUxGUnN4NE91bnJldytHV2ViQkhRSnJEOTA0RUtOc2JYR0hkb3FuMnc0L21JdFdNUjgK",
-      "endpoints": [
-        "https://api.grepcut.com/api/app-updates/check/{{target}}/{{arch}}/{{current_version}}?channel=stable&product=open-clipper"
-      ],
-      "windows": {
-        "installMode": "passive"
-      }
     }
   },
   "bundle": {
     "active": true,
     "resources": {
-      "resources/models/clipper-vision/*": "resources/models/clipper-vision/",
-      "resources/youtube-import/*": "resources/youtube-import/"
+      "resources/models/clipper-vision/*": "resources/models/clipper-vision/"
     },
     "icon": [
       "icons/32x32.png",

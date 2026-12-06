@@ -1,14 +1,24 @@
 use serde::Serialize;
+#[cfg(feature = "updater")]
 use std::sync::Mutex;
 use tauri::{ipc::Channel, AppHandle, State};
+#[cfg(feature = "updater")]
 use tauri_plugin_updater::{Update, UpdaterExt};
+#[cfg(feature = "updater")]
 use url::Url;
 
 use crate::app::distribution;
 
+#[cfg(feature = "updater")]
 const FALLBACK_UPDATER_ENDPOINT: &str =
     "https://api.grepcut.com/api/app-updates/check/{{target}}/{{arch}}/{{current_version}}?channel=stable&product=open-clipper";
-const STORE_UPDATE_MESSAGE: &str = "Updates for this installation are managed by Microsoft Store.";
+
+fn store_update_message() -> String {
+    format!(
+        "Updates for this installation are managed by {}.",
+        distribution::store_name()
+    )
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +29,7 @@ pub struct UpdateMetadata {
     body: Option<String>,
 }
 
+#[cfg_attr(not(feature = "updater"), allow(dead_code))]
 #[derive(Clone, Serialize)]
 #[serde(tag = "event", content = "data")]
 pub enum DownloadEvent {
@@ -33,7 +44,13 @@ pub enum DownloadEvent {
     Finished,
 }
 
+#[cfg(feature = "updater")]
+#[derive(Default)]
 pub struct PendingUpdate(pub Mutex<Option<Update>>);
+
+#[cfg(not(feature = "updater"))]
+#[derive(Default)]
+pub struct PendingUpdate;
 
 #[tauri::command]
 pub fn get_app_version() -> String {
@@ -45,18 +62,34 @@ pub fn get_app_name() -> String {
     "Open Clipper".to_string()
 }
 
-#[tauri::command]
-pub fn is_app_updater_enabled() -> bool {
+#[cfg(feature = "updater")]
+pub(crate) fn should_register_updater_plugin() -> bool {
     !distribution::is_packaged()
+        && (cfg!(windows)
+            || option_env!("OPEN_CLIPPER_UPDATER_PUBKEY")
+                .is_some_and(|value| !value.trim().is_empty()))
 }
 
+#[tauri::command]
+pub fn is_app_updater_enabled() -> bool {
+    #[cfg(feature = "updater")]
+    {
+        should_register_updater_plugin()
+    }
+    #[cfg(not(feature = "updater"))]
+    {
+        false
+    }
+}
+
+#[cfg(feature = "updater")]
 #[tauri::command]
 pub async fn check_for_app_update(
     app: AppHandle,
     pending_update: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateMetadata>, String> {
     if !is_app_updater_enabled() {
-        return Err(STORE_UPDATE_MESSAGE.to_owned());
+        return Err(store_update_message());
     }
 
     let update = app
@@ -82,6 +115,16 @@ pub async fn check_for_app_update(
     Ok(metadata)
 }
 
+#[cfg(not(feature = "updater"))]
+#[tauri::command]
+pub async fn check_for_app_update(
+    _app: AppHandle,
+    _pending_update: State<'_, PendingUpdate>,
+) -> Result<Option<UpdateMetadata>, String> {
+    Err(store_update_message())
+}
+
+#[cfg(feature = "updater")]
 #[tauri::command]
 pub async fn install_app_update(
     app: AppHandle,
@@ -89,7 +132,7 @@ pub async fn install_app_update(
     on_event: Channel<DownloadEvent>,
 ) -> Result<(), String> {
     if !is_app_updater_enabled() {
-        return Err(STORE_UPDATE_MESSAGE.to_owned());
+        return Err(store_update_message());
     }
 
     #[cfg(target_os = "windows")]
@@ -130,6 +173,17 @@ pub async fn install_app_update(
     return Ok(());
 }
 
+#[cfg(not(feature = "updater"))]
+#[tauri::command]
+pub async fn install_app_update(
+    _app: AppHandle,
+    _pending_update: State<'_, PendingUpdate>,
+    _on_event: Channel<DownloadEvent>,
+) -> Result<(), String> {
+    Err(store_update_message())
+}
+
+#[cfg(feature = "updater")]
 fn updater_endpoint() -> Result<Url, String> {
     let endpoint = option_env!("OPEN_CLIPPER_UPDATER_ENDPOINT")
         .filter(|value| !value.trim().is_empty())
@@ -139,6 +193,7 @@ fn updater_endpoint() -> Result<Url, String> {
     Url::parse(&endpoint).map_err(|error| error.to_string())
 }
 
+#[cfg(feature = "updater")]
 fn updater_pubkey() -> Result<&'static str, String> {
     option_env!("OPEN_CLIPPER_UPDATER_PUBKEY")
         .filter(|value| !value.trim().is_empty())

@@ -6,13 +6,18 @@ import { readVideoDisplayDimensions } from "../lib/media/video-display-dims.util
 import { getPreciseVideoDuration } from "../lib/media/get-precise-video-duration.util";
 import {
   isAbsoluteNativePath,
+  resolvePlayableMediaSource,
   resolvePlayableMediaUrl,
 } from "./tauri-media.util";
 import {
-  getLocalMediaSource,
+  promptLocalMediaSourceAsFile,
   rememberLocalMediaSource,
-  resolveOrPromptLocalMediaSourceAsFile,
+  resolveCachedLocalMediaSourceAsFile,
 } from "./local-source.util";
+import {
+  readClipperTrimmedSegment,
+  type ClipperRestoredTrimmedSegment,
+} from "./project-data-files.util";
 import { pathBackedFile } from "../platform/native-source.util";
 import {
   createClipperMediaFile,
@@ -157,31 +162,87 @@ export function cacheClipperSourceVideo(mediaFile: ClipperMediaFile, file: File)
   }
 }
 
+async function tryResolveTauriSourcePath(
+  path: string,
+): Promise<{ url: string; resolvedPath: string } | null> {
+  try {
+    const { url, resolvedPath } = await resolvePlayableMediaSource(path);
+    return { url, resolvedPath: resolvedPath ?? path };
+  } catch (error) {
+    if (/missing|inaccessible|Cannot resolve media path|Media path is not a file/i.test(String(error))) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+interface ResolvedClipperSource {
+  file: File;
+  sourceUrl?: string;
+  restoredTrimmedSegment?: ClipperRestoredTrimmedSegment | null;
+}
+
 async function resolveClipperSourceFile(
+  projectId: string,
   mediaFile: ClipperMediaFile,
-  onPhase?: LoadClipperSourceMediaFileOptions["onPhase"],
-): Promise<File | null> {
+  options: LoadClipperSourceMediaFileOptions,
+): Promise<ResolvedClipperSource | null> {
+  const { onPhase, trimmedFallbackRange } = options;
   const sourceNativePath = mediaFile.sourcePath ?? null;
 
   if (isTauri() && sourceNativePath && isAbsoluteNativePath(sourceNativePath)) {
-    await onPhase?.("Locating source video", "Using saved native path from project metadata");
-    return pathBackedFile(sourceNativePath, mediaFile.name);
+    await onPhase?.("Locating source video", "Checking saved source path");
+    const readable = await tryResolveTauriSourcePath(sourceNativePath);
+    if (readable) {
+      if (readable.resolvedPath !== sourceNativePath) {
+        void rememberLocalMediaSource(mediaFile.id, mediaFile.name, readable.resolvedPath).catch(
+          () => {},
+        );
+      }
+      return {
+        file: pathBackedFile(readable.resolvedPath, mediaFile.name),
+        sourceUrl: readable.url,
+      };
+    }
   }
 
   const inMemory = getInMemorySourceFile(mediaFile.id);
-  if (inMemory) return inMemory;
+  if (inMemory) return { file: inMemory };
 
   if (isTauri()) {
     await onPhase?.("Locating source video", "Checking local media cache");
-    const cached = await getLocalMediaSource(mediaFile.id);
-    if (cached?.path) {
-      return pathBackedFile(cached.path, mediaFile.name);
-    }
-    await onPhase?.("Locating source video", "Prompting for source file");
-    return resolveOrPromptLocalMediaSourceAsFile({
+    const cached = await resolveCachedLocalMediaSourceAsFile({
       id: mediaFile.id,
       name: mediaFile.name,
     });
+    if (cached) return { file: cached };
+
+    if (trimmedFallbackRange) {
+      await onPhase?.("Locating source video", "Restoring saved clip segment from project data");
+      const trimmed = await readClipperTrimmedSegment(
+        projectId,
+        trimmedFallbackRange.clipStart,
+        trimmedFallbackRange.clipEnd,
+      );
+      if (trimmed) {
+        clipperLog("sync source: restored from project trimmed segment (original unavailable)", {
+          projectId,
+          mediaFileId: mediaFile.id,
+        });
+        return {
+          file: trimmed.file,
+          sourceUrl: trimmed.videoUrl,
+          restoredTrimmedSegment: trimmed,
+        };
+      }
+    }
+
+    await onPhase?.("Locating source video", "Prompting for source video file");
+    const prompted = await promptLocalMediaSourceAsFile({
+      id: mediaFile.id,
+      name: mediaFile.name,
+    });
+    if (prompted) return { file: prompted };
   }
 
   return null;
@@ -230,6 +291,8 @@ function clipperMediaFileFromProjectMetadata(
 export interface LoadClipperSourceMediaFileOptions {
   onDownloadProgress?: (progress: { ratio: number; fileName?: string }) => void;
   onPhase?: (message: string, detail?: string) => void | Promise<void>;
+  /** Confirmed range that already has a persisted `clip-trimmed.mp4` we can restore from when the original file is unavailable. */
+  trimmedFallbackRange?: { clipStart: number; clipEnd: number } | null;
 }
 
 export async function loadClipperSourceMediaFile(
@@ -237,7 +300,12 @@ export async function loadClipperSourceMediaFile(
   token: string,
   sourceMediaFileId: string | null,
   options: LoadClipperSourceMediaFileOptions = {},
-): Promise<{ mediaFile: ClipperMediaFile; file: File; sourceUrl: string } | null> {
+): Promise<{
+  mediaFile: ClipperMediaFile;
+  file: File;
+  sourceUrl: string;
+  restoredTrimmedSegment?: ClipperRestoredTrimmedSegment | null;
+} | null> {
   const metadata = project.metadata as Record<string, unknown> | undefined;
   let mediaFileId =
     sourceMediaFileId ??
@@ -271,20 +339,29 @@ export async function loadClipperSourceMediaFile(
     mediaFile = clipperMediaFileFromProjectMetadata(mediaFileId, metadata);
   }
 
-  const resolved = await resolveClipperSourceFile(mediaFile, options.onPhase);
+  const resolved = await resolveClipperSourceFile(project.id, mediaFile, options);
   if (!resolved) return null;
 
   await options.onPhase?.("Locating source video", "Registering playable media URL");
-  const filePath = getNativeFilePath(resolved) ?? mediaFile.sourcePath ?? null;
-  const sourceUrl = filePath
-    ? await resolvePlayableMediaUrl(filePath)
-    : URL.createObjectURL(resolved);
+  const filePath = getNativeFilePath(resolved.file) ?? mediaFile.sourcePath ?? null;
+  if (filePath && filePath !== mediaFile.sourcePath && !resolved.restoredTrimmedSegment) {
+    mediaFile = { ...mediaFile, sourcePath: filePath };
+  }
+  const sourceUrl =
+    resolved.sourceUrl ??
+    (filePath ? await resolvePlayableMediaUrl(filePath) : URL.createObjectURL(resolved.file));
 
   clipperLog("sync source: loaded clipper source", {
     mediaFileId: mediaFile.id,
     pathBacked: !!filePath,
     fileName: mediaFile.name,
+    restoredFromTrimmedSegment: !!resolved.restoredTrimmedSegment,
   });
 
-  return { mediaFile, file: resolved, sourceUrl };
+  return {
+    mediaFile,
+    file: resolved.file,
+    sourceUrl,
+    restoredTrimmedSegment: resolved.restoredTrimmedSegment ?? null,
+  };
 }

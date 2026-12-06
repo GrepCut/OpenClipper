@@ -152,6 +152,29 @@ export async function trimNativeSourceEarly(
   options: { signal: AbortSignal },
 ): Promise<void> {
   if (!isTauri()) return;
+  if (session.rangeTrimmedFile && getNativeFilePath(session.rangeTrimmedFile)) {
+    const trimmedVideoUrl =
+      session.rangeTrimmedVideoUrl ?? (await resolveFilePlayableUrl(session.rangeTrimmedFile));
+    await prepareTrimmedSegment(
+      session,
+      { trimmedFile: session.rangeTrimmedFile, trimmedVideoUrl },
+      projectId,
+      reporter,
+      options,
+    );
+    return;
+  }
+  const restored = await readClipperTrimmedSegment(projectId, snappedStart, end);
+  if (restored) {
+    await prepareTrimmedSegment(
+      session,
+      { trimmedFile: restored.file, trimmedVideoUrl: restored.videoUrl },
+      projectId,
+      reporter,
+      options,
+    );
+    return;
+  }
   const trimmed = await trimClipSegment(session, projectId, snappedStart, end, reporter, options);
   await prepareTrimmedSegment(session, trimmed, projectId, reporter, options);
 }

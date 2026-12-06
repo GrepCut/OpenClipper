@@ -7,6 +7,7 @@ import { ThemedInput } from "../../../../shared/components/ui/themed-input.compo
 import { openExternalUrl } from "../../../../shared/utils/open-external-url.util";
 import { isTauri } from "../../../../shared/utils/platform.util";
 import { useClipperBrandingLogo } from "../../hooks/use-clipper-branding-logo.hook";
+import { saveFileBookmark } from "../../persistence/tauri-media.util";
 import {
   BRANDING_LOGO_WIDTH_MAX,
   BRANDING_LOGO_WIDTH_MIN,
@@ -113,6 +114,7 @@ export const BrandingSection: React.FC<BrandingSectionProps> = ({
         filters: [{ name: "Image", extensions: [...LOGO_FILE_EXTENSIONS] }],
       });
       if (!path || Array.isArray(path)) return;
+      await saveFileBookmark(path);
       onChange({ imagePath: path, kind: "logo" });
       return;
     }
