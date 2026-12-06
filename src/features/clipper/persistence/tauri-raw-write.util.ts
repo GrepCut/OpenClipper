@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { StreamTargetChunk } from "mediabunny";
-import { clipperLog } from "../shared/logger.util";
+import { clipperPerf } from "../shared/logger.util";
 
 type RawPositionalWriteCommand =
   | "write_clipper_export_file_bytes_at"
@@ -33,7 +33,7 @@ export function createTauriRawPositionalWritable(
       bytes += chunk.data.length;
     },
     close() {
-      clipperLog(`disk write ${fileName}`, { bytes, writeMs: Math.round(writeMs) });
+      clipperPerf("disk write", { fileName, bytes, writeMs: Math.round(writeMs) });
     },
   });
 }

@@ -3,6 +3,7 @@ import {
   AudioSample,
   AudioSampleSource,
   BufferTarget,
+  type EncodedAudioPacketSource,
   Mp4OutputFormat,
   Output,
   StreamTarget,
@@ -22,8 +23,7 @@ import {
   type FrameEffectSize,
   type InputAudioTrack,
 } from "../../lib/media/video-frame-effect.util";
-import { EncodeBackpressure } from "../../lib/media/encode-backpressure.util";
-import { clipperLog } from "../../shared/logger.util";
+import { clipperPerf } from "../../shared/logger.util";
 import type { ClipperFormatDef, ClipperPlatform } from "../../shared/formats.util";
 import type { ClipperQualityPreset } from "../../settings/settings.util";
 import type { ClipperClipWindow, RenderClipperResult } from "../types/render.types";
@@ -38,7 +38,7 @@ import { rebaseVideoSampleForWindow } from "./windowed-video.util";
 import { applySeamFades, trimAudioSampleToWindow } from "../audio/windowed-samples.util";
 import { ensureCaptionFontsReady } from "../../lib/captions/caption-presets.util";
 import { ensureBrandingLogo } from "./branding-logo-cache.util";
-import { evenInt } from "../../lib/media/video-draw.util";
+import { evenInt, videoFrameSourceRectBroken } from "../../lib/media/video-draw.util";
 import type { RenderDiagnostics } from "../../shared/render-failure-report.util";
 import { resolveClipperEncoderConfig } from "./encoder-config.util";
 import { exportAudioConfig, assertExportAudioSupported } from "../../lib/media/video-frame-effect-audio.util";
@@ -94,21 +94,27 @@ function cropScaleVideoFrame(
   }
 }
 
+/** Receives processed PCM samples; one decoded audio stream can feed several outputs. */
+interface AudioSampleFanout {
+  add(sample: AudioSample): Promise<void>;
+  close(): void;
+}
+
 /**
  * Streams the audio track for one or more disjoint source windows into
- * `audioSource`, concatenating them into one continuous output timeline
+ * `audioSink`, concatenating them into one continuous output timeline
  * (no gaps between segments, matching the video track's stitching).
  */
 async function processAudioTrackInWindow(
   audioTrack: InputAudioTrack | null,
-  audioSource: AudioSampleSource | null,
+  audioSink: AudioSampleFanout | null,
   window: ClipperClipWindow,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!audioTrack || !audioSource) return;
+  if (!audioTrack || !audioSink) return;
   const segments = window.segments;
   if (!segments.length) {
-    audioSource.close();
+    audioSink.close();
     return;
   }
 
@@ -148,7 +154,7 @@ async function processAudioTrackInWindow(
           const previous = pending;
           pending = processed;
           if (previous) {
-            try { await audioSource.add(previous); }
+            try { await audioSink.add(previous); }
             finally { previous.close(); }
           }
         } finally {
@@ -163,7 +169,7 @@ async function processAudioTrackInWindow(
           sampleRate: pending.sampleRate, timestamp: pending.timestamp });
         pending.close();
         pending = null;
-        try { await audioSource.add(faded); }
+        try { await audioSink.add(faded); }
         finally { faded.close(); }
       }
     } finally {
@@ -171,7 +177,33 @@ async function processAudioTrackInWindow(
     }
     cumulativeOutputSec += Math.max(0, endSec - startSec);
   }
-  audioSource.close();
+  audioSink.close();
+}
+
+export interface ClipperFormatRenderTarget {
+  formatDef: ClipperFormatDef;
+  outputSink?: WritableStream<StreamTargetChunk>;
+  onProgress?: (ratio: number) => void;
+  onDiagnostics?: (diagnostics: RenderDiagnostics) => void;
+}
+
+export type ClipperFormatRenderOutcome =
+  | { ok: true; result: RenderClipperResult }
+  | { ok: false; error: unknown };
+
+/** Encoder state for one export format fed from the shared decode loop. */
+interface FormatLane {
+  target: ClipperFormatRenderTarget;
+  outputSize: FrameEffectSize;
+  output: Output;
+  outputTarget: StreamTarget | BufferTarget;
+  videoSource: VideoSampleSource;
+  audioSource: AudioSampleSource | EncodedAudioPacketSource | null;
+  canvasCache: FrameCanvasCache;
+  encodedFrames: number;
+  drawMs: number;
+  encodeWaitMs: number;
+  failure: { error: unknown } | null;
 }
 
 /** Encodes one export format from a trimmed clip file (optionally one or more sub-windows of a longer range file). */
@@ -187,7 +219,31 @@ export async function renderClipperFormat(
     onDiagnostics?: (diagnostics: RenderDiagnostics) => void;
   } = {},
 ): Promise<RenderClipperResult> {
-  const { signal: parentSignal, onProgress, clipWindow, outputSink } = options;
+  const [outcome] = await renderClipperFormats(
+    trimmedFile,
+    [{ formatDef, outputSink: options.outputSink, onProgress: options.onProgress, onDiagnostics: options.onDiagnostics }],
+    render,
+    { signal: options.signal, clipWindow: options.clipWindow },
+  );
+  if (!outcome!.ok) throw outcome!.error;
+  return outcome!.result;
+}
+
+/**
+ * Encodes several export formats from one decode of the source: every decoded frame and
+ * audio sample is drawn/fed into each format's encoder. A failing format is dropped while
+ * the others continue; outcomes are returned in `targets` order.
+ */
+export async function renderClipperFormats(
+  trimmedFile: File,
+  targets: ClipperFormatRenderTarget[],
+  render: ClipperFrameContext,
+  options: { signal?: AbortSignal; clipWindow?: ClipperClipWindow } = {},
+): Promise<ClipperFormatRenderOutcome[]> {
+  const { signal: parentSignal, clipWindow } = options;
+  if (!clipWindow && targets.length > 1) {
+    throw new Error("Rendering several formats at once requires a clip window.");
+  }
   const stop = new AbortController();
   const signal = parentSignal ? AbortSignal.any([parentSignal, stop.signal]) : stop.signal;
   throwIfAborted(signal);
@@ -201,66 +257,153 @@ export async function renderClipperFormat(
     branding.kind === "text" ? branding.text.trim().length > 0 : brandingLogo != null;
   throwIfAborted(signal);
 
-  const input = await createMediabunnyInput(trimmedFile);
-  const toFile = Boolean(outputSink);
-  const target = toFile
-    ? new StreamTarget(outputSink!, { chunked: true })
-    : new BufferTarget();
-  const format = new Mp4OutputFormat({ fastStart: toFile ? false : "in-memory" });
+  const input = await createMediabunnyInput(trimmedFile, { forRender: true });
+  const lanes: FormatLane[] = [];
+  const configFailures = new Map<ClipperFormatRenderTarget, unknown>();
+
+  const failLane = (lane: FormatLane, error: unknown): void => {
+    if (lane.failure) return;
+    lane.failure = { error };
+    void lane.output.cancel().catch(() => {});
+  };
+  const liveLanes = (): FormatLane[] => lanes.filter((lane) => !lane.failure);
 
   try {
     const videoTrack = await input.getPrimaryVideoTrack();
     if (!videoTrack) throw new Error("No video track found.");
-    options.onDiagnostics?.({
-      source: { codec: videoTrack.codec, width: videoTrack.codedWidth, height: videoTrack.codedHeight },
-    });
     const audioTrack = (await input.getAudioTracks())[0] ?? null;
     const transcodeAudio = audioTrack != null && (clipWindow != null || audioTrack.codec !== "aac");
     if (audioTrack && transcodeAudio) await assertExportAudioSupported(audioTrack.numberOfChannels);
-    options.onDiagnostics?.({
-      stage: "configure",
-      sourceKind: trimmedFile.size === 0 ? "native-path" : "blob",
-      audio: audioTrack ? {
-        sourceSampleRate: audioTrack.sampleRate, sourceChannels: audioTrack.numberOfChannels,
-        outputSampleRate: transcodeAudio ? 48_000 : audioTrack.sampleRate,
-        outputChannels: transcodeAudio ? (audioTrack.numberOfChannels === 1 ? 1 : 2) : audioTrack.numberOfChannels,
-        mode: transcodeAudio ? "transcode" : "copy",
-      } : undefined,
-    });
+    for (const target of targets) {
+      target.onDiagnostics?.({
+        source: { codec: videoTrack.codec, width: videoTrack.codedWidth, height: videoTrack.codedHeight },
+      });
+      target.onDiagnostics?.({
+        stage: "configure",
+        sourceKind: trimmedFile.size === 0 ? "native-path" : "blob",
+        audio: audioTrack ? {
+          sourceSampleRate: audioTrack.sampleRate, sourceChannels: audioTrack.numberOfChannels,
+          outputSampleRate: transcodeAudio ? 48_000 : audioTrack.sampleRate,
+          outputChannels: transcodeAudio ? (audioTrack.numberOfChannels === 1 ? 1 : 2) : audioTrack.numberOfChannels,
+          mode: transcodeAudio ? "transcode" : "copy",
+        } : undefined,
+      });
+    }
     const totalDuration = await input.computeDuration();
 
     const windowDuration = clipWindow
       ? Math.max(0.001, segmentsTotalDuration(clipWindow.segments))
       : Math.max(0.001, totalDuration);
 
-    const outputSize = resolveClipperOutputSize(formatDef, render.settings.formats.resolutionCap);
-    const encoderConfig = await resolveClipperEncoderConfig(
-      outputSize.width, outputSize.height,
-      resolveEncodeBitrate(outputSize, render.settings.formats.quality), signal,
-    );
-
-    const output = new Output({ format, target });
-    const videoSource = new VideoSampleSource({
-      ...encoderConfig,
-      onEncoderConfig: (encoder) => options.onDiagnostics?.({ encoder: { ...encoder } }),
-    });
-    output.addVideoTrack(videoSource);
-
-    const { audioSource, audioMode } = clipWindow && audioTrack
-      ? { audioSource: new AudioSampleSource(exportAudioConfig(audioTrack.numberOfChannels)), audioMode: "transcode" as const }
-      : createAudioSource(audioTrack);
-    if (audioSource) output.addAudioTrack(audioSource);
+    let audioMode: ReturnType<typeof createAudioSource>["audioMode"] = null;
+    for (const target of targets) {
+      try {
+        const outputSize = resolveClipperOutputSize(target.formatDef, render.settings.formats.resolutionCap);
+        const encoderConfig = await resolveClipperEncoderConfig(
+          outputSize.width, outputSize.height,
+          resolveEncodeBitrate(outputSize, render.settings.formats.quality), signal,
+        );
+        const outputTarget = target.outputSink
+          ? new StreamTarget(target.outputSink, { chunked: true })
+          : new BufferTarget();
+        const output = new Output({
+          format: new Mp4OutputFormat({ fastStart: target.outputSink ? false : "in-memory" }),
+          target: outputTarget,
+        });
+        const videoSource = new VideoSampleSource({
+          ...encoderConfig,
+          onEncoderConfig: (encoder) => target.onDiagnostics?.({ encoder: { ...encoder } }),
+        });
+        output.addVideoTrack(videoSource);
+        const audio = clipWindow && audioTrack
+          ? { audioSource: new AudioSampleSource(exportAudioConfig(audioTrack.numberOfChannels)), audioMode: "transcode" as const }
+          : createAudioSource(audioTrack);
+        audioMode = audio.audioMode;
+        if (audio.audioSource) output.addAudioTrack(audio.audioSource);
+        lanes.push({
+          target, outputSize, output, outputTarget, videoSource, audioSource: audio.audioSource,
+          canvasCache: new FrameCanvasCache(), encodedFrames: 0, drawMs: 0, encodeWaitMs: 0, failure: null,
+        });
+      } catch (error) {
+        throwIfAborted(signal);
+        configFailures.set(target, error);
+      }
+    }
 
     const onAbort = () => {
-      void output.cancel().catch(() => {});
+      for (const lane of lanes) void lane.output.cancel().catch(() => {});
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    signal.addEventListener("abort", onAbort, { once: true });
 
-    const canvasCache = new FrameCanvasCache();
-    const encodeBackpressure = new EncodeBackpressure();
     const hasPartBadge = render.settings.partsOverlay.enabled && render.partNumber != null;
-    const skipCanvas = !render.skipAutoReframing && !render.settings.captions.enabled && !hasBranding && !hasPartBadge;
-    let encodedFrames = 0;
+    // WebKit also ignores `visibleRect`, so the canvas-free crop is only safe where crops work.
+    const croppedFramesBroken = videoFrameSourceRectBroken();
+    const skipCanvas = !croppedFramesBroken
+      && !render.skipAutoReframing && !render.settings.captions.enabled && !hasBranding && !hasPartBadge;
+    let decodeWaitMs = 0;
+
+    /** Throws the first lane error once no format is left to encode, which stops decoding. */
+    const ensureLiveLanes = (): void => {
+      if (lanes.length > 0 && liveLanes().length === 0) throw lanes[0]!.failure!.error;
+    };
+
+    const encodeLane = async (
+      lane: FormatLane,
+      frame: VideoFrame,
+      sourceTimestamp: number,
+      outputTimestamp: number,
+      outputDuration: number,
+    ): Promise<void> => {
+      const { formatDef } = lane.target;
+      const drawStartedAt = performance.now();
+      let base: VideoFrame | null = null;
+      if (skipCanvas) {
+        const geometry = resolveClipperFrameGeometry(
+          formatDef,
+          { width: frame.displayWidth, height: frame.displayHeight },
+          lane.outputSize,
+          sourceTimestamp,
+          render,
+        );
+        if (geometry.mode === "single-crop" && geometry.panels.length === 1) {
+          base = cropScaleVideoFrame(
+            frame,
+            geometry.panels[0]!.source,
+            lane.outputSize,
+            frame.timestamp,
+            frame.duration ?? undefined,
+          );
+        }
+      }
+      if (!base) {
+        base = renderSizedEffectFrame(
+          frame,
+          lane.outputSize,
+          (ctx, videoFrame, source, out) => {
+            drawClipperFrame(formatDef, ctx, videoFrame, source, out, sourceTimestamp, render);
+          },
+          lane.canvasCache,
+        );
+      }
+      try {
+        const outSample = new VideoSample(base, {
+          timestamp: outputTimestamp,
+          duration: outputDuration,
+        });
+        lane.drawMs += performance.now() - drawStartedAt;
+        try {
+          lane.target.onDiagnostics?.({ stage: "encode", sample: { width: outSample.codedWidth, height: outSample.codedHeight } });
+          const addStartedAt = performance.now();
+          await lane.videoSource.add(outSample);
+          lane.encodeWaitMs += performance.now() - addStartedAt;
+          lane.encodedFrames++;
+        } finally {
+          outSample.close();
+        }
+      } finally {
+        base.close();
+      }
+    };
 
     const encodeSample = async (
       sample: VideoSample,
@@ -270,60 +413,34 @@ export async function renderClipperFormat(
     ): Promise<void> => {
       const frame = sample.toVideoFrame();
       try {
-        let base: VideoFrame | null = null;
-        if (skipCanvas) {
-          const geometry = resolveClipperFrameGeometry(
-            formatDef,
-            { width: frame.displayWidth, height: frame.displayHeight },
-            outputSize,
-            sourceTimestamp,
-            render,
-          );
-          if (geometry.mode === "single-crop" && geometry.panels.length === 1) {
-            base = cropScaleVideoFrame(
-              frame,
-              geometry.panels[0]!.source,
-              outputSize,
-              frame.timestamp,
-              frame.duration ?? undefined,
-            );
-          }
-        }
-        if (!base) {
-          base = renderSizedEffectFrame(
-            frame,
-            outputSize,
-            (ctx, videoFrame, source, out) => {
-              drawClipperFrame(formatDef, ctx, videoFrame, source, out, sourceTimestamp, render);
-            },
-            canvasCache,
-          );
-        }
-        try {
-          const outSample = new VideoSample(base, {
-            timestamp: outputTimestamp,
-            duration: outputDuration,
-          });
-          try {
-            options.onDiagnostics?.({ stage: "encode", sample: { width: outSample.codedWidth, height: outSample.codedHeight } });
-            await encodeBackpressure.run(() => videoSource.add(outSample));
-            encodedFrames++;
-          } finally {
-            outSample.close();
-          }
-        } finally {
-          base.close();
-        }
+        await Promise.all(liveLanes().map((lane) =>
+          encodeLane(lane, frame, sourceTimestamp, outputTimestamp, outputDuration)
+            .catch((error: unknown) => failLane(lane, error))));
       } finally {
         frame.close();
       }
+      ensureLiveLanes();
+    };
+
+    const reportProgress = (ratio: number): void => {
+      for (const lane of liveLanes()) lane.target.onProgress?.(ratio);
+    };
+
+    const closeSources = (pick: (lane: FormatLane) => { close(): void } | null): void => {
+      for (const lane of liveLanes()) {
+        try { pick(lane)?.close(); }
+        catch (error) { failLane(lane, error); }
+      }
+      ensureLiveLanes();
     };
 
     const processVideo = async (): Promise<void> => {
       const sink = new VideoSampleSink(videoTrack);
+      let waitStartedAt = performance.now();
 
       if (!clipWindow) {
         for await (const sample of sink.samples()) {
+          decodeWaitMs += performance.now() - waitStartedAt;
           const t = sample.timestamp;
           try {
             throwIfAborted(signal);
@@ -331,9 +448,10 @@ export async function renderClipperFormat(
           } finally {
             sample.close();
           }
-          onProgress?.(Math.min(0.99, t / windowDuration));
+          reportProgress(Math.min(0.99, t / windowDuration));
+          waitStartedAt = performance.now();
         }
-        videoSource.close();
+        closeSources((lane) => lane.videoSource);
         return;
       }
 
@@ -342,12 +460,14 @@ export async function renderClipperFormat(
         const { startSec: segStart, endSec: segEnd } = segment;
 
         for await (const sample of sink.samples(segStart, segEnd)) {
+          decodeWaitMs += performance.now() - waitStartedAt;
           if (signal.aborted) { sample.close(); throwIfAborted(signal); }
 
           const t = sample.timestamp;
           const sampleEnd = t + sample.duration;
           if (sampleEnd <= segStart) {
             sample.close();
+            waitStartedAt = performance.now();
             continue;
           }
           if (t >= segEnd) {
@@ -358,6 +478,7 @@ export async function renderClipperFormat(
           const rebased = rebaseVideoSampleForWindow(t, sample.duration, segStart, segEnd);
           if (!rebased) {
             sample.close();
+            waitStartedAt = performance.now();
             continue;
           }
 
@@ -368,63 +489,106 @@ export async function renderClipperFormat(
             sample.close();
           }
 
-          onProgress?.(Math.min(0.99, outputTimestamp / windowDuration));
+          reportProgress(Math.min(0.99, outputTimestamp / windowDuration));
+          waitStartedAt = performance.now();
         }
         cumulativeOutputSec += Math.max(0, segEnd - segStart);
+        waitStartedAt = performance.now();
       }
-      videoSource.close();
+      closeSources((lane) => lane.videoSource);
+    };
+
+    const audioFanout: AudioSampleFanout = {
+      async add(sample) {
+        await Promise.all(liveLanes().map((lane) =>
+          (lane.audioSource as AudioSampleSource).add(sample).catch((error: unknown) => failLane(lane, error))));
+        ensureLiveLanes();
+      },
+      close() {
+        closeSources((lane) => lane.audioSource);
+      },
     };
 
     try {
-      onProgress?.(0);
-      const loopStartedAt = performance.now();
-      throwIfAborted(signal);
-      await output.start();
-      let failure: { error: unknown } | undefined;
-      const guard = async (task: () => Promise<void>) => {
-        try { await task(); }
-        catch (error) {
-          failure ??= { error };
-          stop.abort();
-          throw error;
+      if (lanes.length > 0) {
+        reportProgress(0);
+        const loopStartedAt = performance.now();
+        throwIfAborted(signal);
+        await Promise.all(lanes.map((lane) => lane.output.start().catch((error: unknown) => failLane(lane, error))));
+        ensureLiveLanes();
+        let failure: { error: unknown } | undefined;
+        const guard = async (task: () => Promise<void>) => {
+          try { await task(); }
+          catch (error) {
+            failure ??= { error };
+            stop.abort();
+            throw error;
+          }
+        };
+        await Promise.allSettled([
+          guard(processVideo),
+          guard(() => clipWindow
+            ? processAudioTrackInWindow(audioTrack, audioTrack ? audioFanout : null, clipWindow, signal)
+            : processAudioTrack(audioTrack, lanes[0]!.audioSource, audioMode, signal)),
+        ]);
+        if (failure) throw failure.error;
+
+        throwIfAborted(signal);
+        const finalizeStartedAt = performance.now();
+        const loopSec = (finalizeStartedAt - loopStartedAt) / 1000;
+        await Promise.all(liveLanes().map(async (lane) => {
+          lane.target.onDiagnostics?.({ stage: "finalize" });
+          try { await lane.output.finalize(); }
+          catch (error) { failLane(lane, error); }
+        }));
+        const finalizeMs = Math.round(performance.now() - finalizeStartedAt);
+        for (const lane of lanes) {
+          clipperPerf(`render ${lane.target.formatDef.id}`, {
+            ok: !lane.failure,
+            formats: lanes.length,
+            frames: lane.encodedFrames,
+            loopSec: Number(loopSec.toFixed(2)),
+            fps: Number((lane.encodedFrames / Math.max(0.001, loopSec)).toFixed(1)),
+            decodeWaitMs: Math.round(decodeWaitMs),
+            drawMs: Math.round(lane.drawMs),
+            encodeWaitMs: Math.round(lane.encodeWaitMs),
+            finalizeMs,
+            skipCanvas,
+            croppedFramesBroken,
+            size: `${lane.outputSize.width}x${lane.outputSize.height}`,
+          });
         }
-      };
-      await Promise.allSettled([
-        guard(processVideo),
-        guard(() => clipWindow
-          ? processAudioTrackInWindow(audioTrack, audioSource as AudioSampleSource | null, clipWindow, signal)
-          : processAudioTrack(audioTrack, audioSource, audioMode, signal)),
-      ]);
-      if (failure) throw failure.error;
-
-      throwIfAborted(signal);
-      const finalizeStartedAt = performance.now();
-      options.onDiagnostics?.({ stage: "finalize" });
-      await output.finalize();
-      const loopSec = (finalizeStartedAt - loopStartedAt) / 1000;
-      clipperLog(`render ${formatDef.id}: encoded`, {
-        frames: encodedFrames,
-        loopSec: Number(loopSec.toFixed(2)),
-        fps: Number((encodedFrames / Math.max(0.001, loopSec)).toFixed(1)),
-        finalizeMs: Math.round(performance.now() - finalizeStartedAt),
-        skipCanvas,
-      });
-    } catch (error) {
-      if (output.state !== "finalized" && output.state !== "canceled") {
-        await output.cancel().catch(() => {});
       }
-      throw error;
+    } catch (error) {
+      for (const lane of lanes) {
+        if (!lane.failure && lane.output.state !== "finalized") failLane(lane, error);
+      }
     } finally {
-      signal?.removeEventListener("abort", onAbort);
+      signal.removeEventListener("abort", onAbort);
     }
 
-    if (toFile) {
-      return { kind: "disk-encoded" };
+    return targets.map((target): ClipperFormatRenderOutcome => {
+      const configError = configFailures.get(target);
+      if (configFailures.has(target)) return { ok: false, error: configError };
+      const lane = lanes.find((item) => item.target === target)!;
+      if (lane.failure) {
+        // Cancelling the outputs on abort can surface as encoder errors; report the abort itself.
+        const aborted = parentSignal?.aborted ? new DOMException("Conversion aborted", "AbortError") : null;
+        return { ok: false, error: aborted ?? lane.failure.error };
+      }
+      if (target.outputSink) return { ok: true, result: { kind: "disk-encoded" } };
+      if (!(lane.outputTarget instanceof BufferTarget) || !lane.outputTarget.buffer) {
+        return { ok: false, error: new Error("Render produced no output.") };
+      }
+      return { ok: true, result: { kind: "memory", blob: new Blob([lane.outputTarget.buffer], { type: "video/mp4" }) } };
+    });
+  } catch (error) {
+    for (const lane of lanes) {
+      if (lane.output.state !== "finalized" && lane.output.state !== "canceled") {
+        await lane.output.cancel().catch(() => {});
+      }
     }
-    if (!(target instanceof BufferTarget) || !target.buffer) {
-      throw new Error("Render produced no output.");
-    }
-    return { kind: "memory", blob: new Blob([target.buffer], { type: "video/mp4" }) };
+    throw error;
   } finally {
     input.dispose();
   }

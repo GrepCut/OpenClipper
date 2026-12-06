@@ -1,7 +1,7 @@
 import { drawPhraseAnimatedCaption, type CaptionBounds } from "../../lib/captions/animated-caption-render.util";
 import { resolveCaptionPreset } from "../../lib/captions/caption-presets.util";
 import type { CaptionGroup } from "../../lib/media/transcription-export.util";
-import { drawPrimaryPlusTwoFrame, drawVerticalSplitFrame } from "../../lib/media/video-draw.util";
+import { drawImageRegion, drawPrimaryPlusTwoFrame, drawVerticalSplitFrame } from "../../lib/media/video-draw.util";
 import type { FrameEffectSize } from "../../lib/media/video-frame-effect.util";
 import type { NormalizedBox } from "../../shared/smart-crop.util";
 import type { ClipperFormatDef } from "../../shared/formats.util";
@@ -51,7 +51,7 @@ function drawCropFullBleed(
     sy += (sh - next) / 2;
     sh = next;
   }
-  ctx.drawImage(frame, sx, sy, sw, sh, 0, 0, output.width, output.height);
+  drawImageRegion(ctx, frame, sx, sy, sw, sh, 0, 0, output.width, output.height);
 }
 
 /** Draws an explicit v3 crop/split/contain decision. */

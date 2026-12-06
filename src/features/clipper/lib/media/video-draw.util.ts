@@ -5,6 +5,61 @@ export interface VideoSize {
   height: number;
 }
 
+let sourceRectBroken: boolean | null = null;
+
+/**
+ * WebKit (Safari / WKWebView) ignores the source rectangle of a 9-argument
+ * `drawImage` when the image is a `VideoFrame` and draws the whole frame,
+ * squashing every crop. Probed once with a 4×2 red|blue frame.
+ */
+export function videoFrameSourceRectBroken(): boolean {
+  if (sourceRectBroken !== null) return sourceRectBroken;
+  sourceRectBroken = false;
+  if (typeof VideoFrame === "undefined" || typeof OffscreenCanvas === "undefined") return false;
+  let frame: VideoFrame | null = null;
+  try {
+    const rgba = new Uint8Array(4 * 2 * 4);
+    for (let i = 0; i < 8; i++) rgba.set((i % 4) < 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4);
+    frame = new VideoFrame(rgba, { format: "RGBA", codedWidth: 4, codedHeight: 2, timestamp: 0 });
+    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+    if (ctx) {
+      ctx.drawImage(frame, 2, 0, 2, 2, 0, 0, 1, 1);
+      const [red, , blue] = ctx.getImageData(0, 0, 1, 1).data;
+      sourceRectBroken = !(blue! > 200 && red! < 50);
+    }
+  } catch {
+    sourceRectBroken = false;
+  } finally {
+    frame?.close();
+  }
+  return sourceRectBroken;
+}
+
+/**
+ * `ctx.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh)` that also crops `VideoFrame`s in
+ * WebKit: there the whole frame is drawn scaled so the source rect lands on the destination,
+ * clipped to it (measured faster than staging through a canvas or ImageBitmap).
+ */
+export function drawImageRegion(
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  image: CanvasImageSource,
+  sx: number, sy: number, sw: number, sh: number,
+  dx: number, dy: number, dw: number, dh: number,
+): void {
+  if (typeof VideoFrame === "undefined" || !(image instanceof VideoFrame) || !videoFrameSourceRectBroken()) {
+    ctx.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+    return;
+  }
+  const scaleX = dw / sw;
+  const scaleY = dh / sh;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(dx, dy, dw, dh);
+  ctx.clip();
+  ctx.drawImage(image, dx - sx * scaleX, dy - sy * scaleY, image.displayWidth * scaleX, image.displayHeight * scaleY);
+  ctx.restore();
+}
+
 export function evenInt(value: number): number {
   return Math.max(2, Math.round(value / 2) * 2);
 }
@@ -67,7 +122,7 @@ export function drawFrameCover(
     sy = (imgH - sh) / 2;
   }
 
-  ctx.drawImage(frame, sx, sy, sw, sh, dx, dy, dw, dh);
+  drawImageRegion(ctx, frame, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
 export function roundRectPath(
@@ -112,8 +167,9 @@ export function drawVerticalSplitFrame(
   ctx.fillRect(0, 0, output.width, output.height);
   const topHeight = evenInt(output.height / 2);
   const bottomHeight = output.height - topHeight;
-  ctx.drawImage(frame, topCrop.sx, topCrop.sy, topCrop.sw, topCrop.sh, 0, 0, output.width, topHeight);
-  ctx.drawImage(
+  drawImageRegion(ctx, frame, topCrop.sx, topCrop.sy, topCrop.sw, topCrop.sh, 0, 0, output.width, topHeight);
+  drawImageRegion(
+    ctx,
     frame,
     bottomCrop.sx,
     bottomCrop.sy,
@@ -150,9 +206,9 @@ export function drawPrimaryPlusTwoFrame(
     const lowerHeight = output.height - primaryHeight;
     const leftWidth = evenInt(output.width / 2);
     const rightWidth = output.width - leftWidth;
-    ctx.drawImage(frame, primaryCrop.sx, primaryCrop.sy, primaryCrop.sw, primaryCrop.sh, 0, 0, output.width, primaryHeight);
-    ctx.drawImage(frame, secondaryOneCrop.sx, secondaryOneCrop.sy, secondaryOneCrop.sw, secondaryOneCrop.sh, 0, primaryHeight, leftWidth, lowerHeight);
-    ctx.drawImage(frame, secondaryTwoCrop.sx, secondaryTwoCrop.sy, secondaryTwoCrop.sw, secondaryTwoCrop.sh, leftWidth, primaryHeight, rightWidth, lowerHeight);
+    drawImageRegion(ctx, frame, primaryCrop.sx, primaryCrop.sy, primaryCrop.sw, primaryCrop.sh, 0, 0, output.width, primaryHeight);
+    drawImageRegion(ctx, frame, secondaryOneCrop.sx, secondaryOneCrop.sy, secondaryOneCrop.sw, secondaryOneCrop.sh, 0, primaryHeight, leftWidth, lowerHeight);
+    drawImageRegion(ctx, frame, secondaryTwoCrop.sx, secondaryTwoCrop.sy, secondaryTwoCrop.sw, secondaryTwoCrop.sh, leftWidth, primaryHeight, rightWidth, lowerHeight);
     if (dividerPx > 0) {
       ctx.fillStyle = "rgba(0,0,0,0.85)";
       ctx.fillRect(0, primaryHeight - dividerPx / 2, output.width, dividerPx);
@@ -164,9 +220,9 @@ export function drawPrimaryPlusTwoFrame(
   const secondaryWidth = output.width - primaryWidth;
   const upperHeight = evenInt(output.height / 2);
   const lowerHeight = output.height - upperHeight;
-  ctx.drawImage(frame, primaryCrop.sx, primaryCrop.sy, primaryCrop.sw, primaryCrop.sh, 0, 0, primaryWidth, output.height);
-  ctx.drawImage(frame, secondaryOneCrop.sx, secondaryOneCrop.sy, secondaryOneCrop.sw, secondaryOneCrop.sh, primaryWidth, 0, secondaryWidth, upperHeight);
-  ctx.drawImage(frame, secondaryTwoCrop.sx, secondaryTwoCrop.sy, secondaryTwoCrop.sw, secondaryTwoCrop.sh, primaryWidth, upperHeight, secondaryWidth, lowerHeight);
+  drawImageRegion(ctx, frame, primaryCrop.sx, primaryCrop.sy, primaryCrop.sw, primaryCrop.sh, 0, 0, primaryWidth, output.height);
+  drawImageRegion(ctx, frame, secondaryOneCrop.sx, secondaryOneCrop.sy, secondaryOneCrop.sw, secondaryOneCrop.sh, primaryWidth, 0, secondaryWidth, upperHeight);
+  drawImageRegion(ctx, frame, secondaryTwoCrop.sx, secondaryTwoCrop.sy, secondaryTwoCrop.sw, secondaryTwoCrop.sh, primaryWidth, upperHeight, secondaryWidth, lowerHeight);
   if (dividerPx > 0) {
     ctx.fillStyle = "rgba(0,0,0,0.85)";
     ctx.fillRect(primaryWidth - dividerPx / 2, 0, dividerPx, output.height);

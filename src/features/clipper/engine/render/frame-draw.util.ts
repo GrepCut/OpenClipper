@@ -1,4 +1,4 @@
-import { evenInt } from "../../lib/media/video-draw.util";
+import { drawImageRegion, evenInt } from "../../lib/media/video-draw.util";
 import {
   FrameCanvasCache,
   resetContext,
@@ -52,7 +52,7 @@ export function drawClipperFrame(
   ctx.fillRect(0, 0, output.width, output.height);
   for (const panel of geometry.panels) {
     const { source: crop, destination } = panel;
-    ctx.drawImage(frame, crop.sx, crop.sy, crop.sw, crop.sh, destination.x, destination.y, destination.width, destination.height);
+    drawImageRegion(ctx, frame, crop.sx, crop.sy, crop.sw, crop.sh, destination.x, destination.y, destination.width, destination.height);
   }
 
   const partNumber = render.settings.partsOverlay.enabled ? render.partNumber : undefined;

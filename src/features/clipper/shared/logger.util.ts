@@ -1,8 +1,25 @@
+import { invoke } from "@tauri-apps/api/core";
+import { isTauri } from "../../../shared/utils/platform.util";
+
 const PREFIX = "[Clipper]";
 
 export function clipperLog(step: string, details?: Record<string, unknown>): void {
   void step;
   void details;
+}
+
+/**
+ * Low-volume performance lines (a few per rendered clip). In Tauri they go to the native
+ * log, so `npm run mac:debug` captures them next to the Rust stages.
+ */
+export function clipperPerf(step: string, details: Record<string, unknown>): void {
+  const message = `${PREFIX} perf ${step}`;
+  if (!isTauri()) {
+    console.info(message, details);
+    return;
+  }
+  void invoke("frontend_startup_log", { level: "info", message, details: JSON.stringify(details) })
+    .catch(() => {});
 }
 
 export function clipperWarn(step: string, details?: Record<string, unknown>): void {

@@ -33,7 +33,7 @@ fi
 echo "Logging to $RUN_LOG. Use the app, then quit it (Cmd+Q) to get $SUMMARY."
 echo "Env: OPEN_CLIPPER_COREML=${OPEN_CLIPPER_COREML:-default} OPEN_CLIPPER_VIDEOTOOLBOX=${OPEN_CLIPPER_VIDEOTOOLBOX:-default}"
 
-"$APP" 2>&1 | tee "$RUN_LOG" | grep --line-buffered -i -E 'whisper|parakeet|vocals|coreml|core ml|videotoolbox|\[analysis|vision|face model|ort |onnx|error|panic'
+"$APP" 2>&1 | tee "$RUN_LOG" | grep --line-buffered -i -E 'whisper|parakeet|vocals|coreml|core ml|videotoolbox|\[analysis|vision|face model|ort |onnx|perf render|perf disk write|error|panic'
 
 node scripts/mac-log-summary.mjs "$RUN_LOG" | tee "$SUMMARY"
 echo "Wrote $BUILD_LOG (if built), $RUN_LOG and $SUMMARY"

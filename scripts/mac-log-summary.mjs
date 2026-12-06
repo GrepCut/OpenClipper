@@ -74,4 +74,23 @@ if (errors.length) {
   console.log(`\nErrors (${errors.length}), first 5:`);
   for (const line of errors.slice(0, 5)) console.log(`  ${line}`);
 }
-console.log("\nNot visible here: video export/encode (WebCodecs in the webview). Check it in the webview console.");
+// Export render (WebCodecs in the webview, reported through frontend_startup_log)
+const renders = find(/\[Clipper\] perf render /).map((line) => {
+  const id = /perf render (\S+?):/.exec(line)?.[1] ?? "?";
+  try { return { id, ...JSON.parse(line.slice(line.indexOf("{"))) }; } catch { return null; }
+}).filter(Boolean);
+if (renders.length) {
+  console.log(`\nExport renders (${renders.length}):`);
+  console.log("  format              size        ok  fmts  frames    fps  loop s  decode ms  draw ms  encode ms  finalize ms");
+  for (const r of renders) {
+    console.log(`  ${r.id.padEnd(18)}  ${String(r.size).padEnd(10)}  ${r.ok ? "y " : "n "}  ${String(r.formats).padStart(4)}  ${String(r.frames).padStart(6)}  ${String(r.fps).padStart(5)}  ${String(r.loopSec).padStart(6)}  ${String(r.decodeWaitMs).padStart(9)}  ${String(r.drawMs).padStart(7)}  ${String(r.encodeWaitMs).padStart(9)}  ${String(r.finalizeMs).padStart(11)}`);
+  }
+  const writes = find(/\[Clipper\] perf disk write/).map((line) => {
+    try { return JSON.parse(line.slice(line.indexOf("{"))); } catch { return null; }
+  }).filter(Boolean);
+  const writeMs = writes.reduce((sum, w) => sum + w.writeMs, 0);
+  const bytes = writes.reduce((sum, w) => sum + w.bytes, 0);
+  if (writes.length) console.log(`  disk writes: ${writes.length} files, ${(bytes / 1048576).toFixed(1)} MiB, ${writeMs} ms in IPC`);
+} else {
+  console.log("\nExport renders: NOT RUN in this session");
+}

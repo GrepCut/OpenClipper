@@ -146,12 +146,19 @@ export function createMediabunnyUrlSource(
   return source;
 }
 
+/**
+ * Render reads one source front-to-back per clip (all formats share it), so a larger
+ * read-ahead cuts round trips through the local media protocol.
+ */
+const RENDER_LOCAL_SOURCE_OPTIONS: UrlSourceOptions = { maxCacheSize: 64 * 1024 * 1024, parallelism: 2 };
+
 /** Mediabunny input for a browser File or a Tauri path-backed zero-byte File. */
-export async function createMediabunnyInput(file: File): Promise<Input> {
+export async function createMediabunnyInput(file: File, options: { forRender?: boolean } = {}): Promise<Input> {
   const path = getNativeFilePath(file);
   if (path && isTauri() && isAbsoluteNativePath(path)) {
     const url = await resolveFilePlayableUrl(file);
-    return new Input({ source: createMediabunnyUrlSource(url), formats: ALL_FORMATS });
+    const sourceOptions = options.forRender ? RENDER_LOCAL_SOURCE_OPTIONS : {};
+    return new Input({ source: createMediabunnyUrlSource(url, sourceOptions), formats: ALL_FORMATS });
   }
   return new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
 }

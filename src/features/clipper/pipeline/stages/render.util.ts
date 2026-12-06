@@ -1,7 +1,8 @@
 import { CLIPPER_FORMAT_DEFS, type ClipperFormatDef } from "../../shared/formats.util";
 import type { ClipperFormatResult } from "../../shared/state.util";
 import { resolveClipperOutputSize } from "../../engine/render/frame-draw.util";
-import { renderClipperFormat, type ClipperClipWindow } from "../../engine/render/index";
+import { renderClipperFormats, type ClipperClipWindow, type ClipperFormatRenderOutcome } from "../../engine/render/index";
+import type { RenderClipperResult } from "../../engine/render/index";
 import type { ClipperFrameContext } from "../../engine/render/index";
 import { isTauri } from "../../../../shared/utils/platform.util";
 import { clipperTimer } from "../../shared/logger.util";
@@ -21,6 +22,7 @@ import { withClipperProjectWrite } from "../../persistence/project-write-lifecyc
 import { renderProgressKey } from "../../shared/render-progress.util";
 import {
   createRenderFailureReporter,
+  type RenderDiagnostics,
   type RenderFailureDetails,
   type RenderFailureReporter,
 } from "../../shared/render-failure-report.util";
@@ -46,134 +48,135 @@ function trackPreviewUrl(previewUrl: string, previewUrls: string[]): void {
   }
 }
 
-async function renderFormatToResult(
-  rangeFile: File,
+interface PreparedFormatRender {
+  formatDef: ClipperFormatDef;
+  diagnostics: RenderFailureDetails;
+  width: number;
+  height: number;
+  exportedAt: Date;
+  exportId: string;
+  sink: Awaited<ReturnType<typeof createClipperExportSink>>;
+  /** Set when the output file could not be opened; the format then fails on its own. */
+  prepareFailure: { error: unknown } | null;
+  endTimer: () => void;
+}
+
+/** Resolves the output size and opens the export file for one format. Never throws. */
+async function prepareFormatRender(
   formatDef: ClipperFormatDef,
   frameContext: ClipperFrameContext,
-  clipWindow: ClipperClipWindow,
-  clip: ClipperGeneratedClip,
-  /** Overall envelope (min start, max end) across clipWindow.segments — for display/manifest metadata only. */
-  envelope: { startSec: number; endSec: number },
-  input: {
-    projectId: string;
-    clipIndex: number;
-    filenameStem: string;
-    filenameTemplate: string;
-    renderSignature?: string;
-  },
-  options: { signal: AbortSignal; onProgress: (ratio: number) => void; reportFailure: RenderFailureReporter },
-  previewUrls: string[],
-): Promise<ClipperFormatResult> {
+  input: { projectId: string; clipIndex: number; filenameStem: string; filenameTemplate: string },
+  runId: string,
+): Promise<PreparedFormatRender> {
   const diagnostics: RenderFailureDetails = {
     clipIndex: input.clipIndex,
     formatId: formatDef.id,
     quality: frameContext.settings.formats.quality,
     resolutionCap: frameContext.settings.formats.resolutionCap,
   };
-  let sink: Awaited<ReturnType<typeof createClipperExportSink>> = null;
-
+  const endTimer = clipperTimer(`pipeline[${runId}]: render ${formatDef.id}`);
+  const prepared: PreparedFormatRender = {
+    formatDef, diagnostics, width: 0, height: 0, exportedAt: new Date(), exportId: createClipperExportId(),
+    sink: null, prepareFailure: null, endTimer,
+  };
   try {
-    const { width, height } = resolveClipperOutputSize(
-      formatDef,
-      frameContext.settings.formats.resolutionCap,
-    );
-    diagnostics.requestedWidth = width;
-    diagnostics.requestedHeight = height;
-    const exportedAt = new Date();
-    const exportId = createClipperExportId();
+    const { width, height } = resolveClipperOutputSize(formatDef, frameContext.settings.formats.resolutionCap);
+    diagnostics.requestedWidth = prepared.width = width;
+    diagnostics.requestedHeight = prepared.height = height;
     const fileName = buildClipperExportFileName(
       input.filenameTemplate,
       input.filenameStem,
       formatDef.id,
       input.clipIndex,
-      exportedAt,
+      prepared.exportedAt,
     );
-    sink = await createClipperExportSink(input.projectId, fileName);
+    prepared.sink = await createClipperExportSink(input.projectId, fileName);
+  } catch (error) {
+    prepared.prepareFailure = { error };
+  }
+  return prepared;
+}
 
-    const encodeResult = await renderClipperFormat(rangeFile, formatDef, frameContext, {
-      signal: options.signal,
-      clipWindow,
-      outputSink: sink?.writable,
-      onProgress: options.onProgress,
-      onDiagnostics: (details) => Object.assign(diagnostics, details),
-    });
-
-    if (encodeResult.kind === "disk-encoded" && sink) {
-      const disk = await sink.finalize();
-      trackPreviewUrl(disk.previewUrl, previewUrls);
-      const exportedAtIso = exportedAt.toISOString();
-      const result: ClipperFormatResult = {
-        id: exportId,
-        formatId: formatDef.id,
-        platform: formatDef.platform,
-        label: formatDef.label,
-        width,
-        height,
-        fileSize: disk.fileSize,
-        previewUrl: disk.previewUrl,
-        clipIndex: input.clipIndex,
-        exportedAt: exportedAtIso,
-        clipStartSec: envelope.startSec,
-        clipEndSec: envelope.endSec,
-        relativePath: disk.relativePath,
-        renderSignature: input.renderSignature,
-        displayPath: disk.displayPath,
-        filePath: disk.filePath,
-        file: disk.file,
-      };
-      const dbRecord = await persistClipperExport(input.projectId, clip, {
-        id: exportId,
-        clipIndex: input.clipIndex,
-        formatId: formatDef.id,
-        fileName: sink.fileName,
-        relativePath: disk.relativePath,
-        width,
-        height,
-        fileSize: disk.fileSize,
-        exportedAt: exportedAtIso,
-        clipStartSec: envelope.startSec,
-        clipEndSec: envelope.endSec,
-        renderSignature: input.renderSignature,
-      }, result);
-      return { ...result, ...metadataFieldsFromExportRecord(dbRecord) };
-    }
-
-    if (encodeResult.kind !== "memory") {
-      throw new Error("Disk export sink was unavailable.");
-    }
-
-    if (isTauri()) {
-      throw new Error(
-        "Disk export sink was unavailable. Export was not saved, check storage permissions and retry.",
-      );
-    }
-
-    const previewUrl = URL.createObjectURL(encodeResult.blob);
-    trackPreviewUrl(previewUrl, previewUrls);
+/** Finalizes a successfully encoded format: closes the file and registers the export. */
+async function finishFormatResult(
+  prepared: PreparedFormatRender,
+  encodeResult: RenderClipperResult,
+  clip: ClipperGeneratedClip,
+  /** Overall envelope (min start, max end) across clipWindow.segments — for display/manifest metadata only. */
+  envelope: { startSec: number; endSec: number },
+  input: { projectId: string; clipIndex: number; renderSignature?: string },
+  previewUrls: string[],
+): Promise<ClipperFormatResult> {
+  const { formatDef, sink, width, height, exportId, exportedAt } = prepared;
+  if (encodeResult.kind === "disk-encoded" && sink) {
+    const disk = await sink.finalize();
+    trackPreviewUrl(disk.previewUrl, previewUrls);
     const exportedAtIso = exportedAt.toISOString();
-    return {
+    const result: ClipperFormatResult = {
       id: exportId,
       formatId: formatDef.id,
       platform: formatDef.platform,
       label: formatDef.label,
       width,
       height,
-      fileSize: encodeResult.blob.size,
-      previewUrl,
+      fileSize: disk.fileSize,
+      previewUrl: disk.previewUrl,
       clipIndex: input.clipIndex,
       exportedAt: exportedAtIso,
       clipStartSec: envelope.startSec,
       clipEndSec: envelope.endSec,
+      relativePath: disk.relativePath,
       renderSignature: input.renderSignature,
-      blob: encodeResult.blob,
+      displayPath: disk.displayPath,
+      filePath: disk.filePath,
+      file: disk.file,
     };
-  } catch (error) {
-    options.reportFailure(error, diagnostics, options.signal);
-    if (sink) {
-      await sink.abort().catch(() => {});
-    }
-    throw error;
+    const dbRecord = await persistClipperExport(input.projectId, clip, {
+      id: exportId,
+      clipIndex: input.clipIndex,
+      formatId: formatDef.id,
+      fileName: sink.fileName,
+      relativePath: disk.relativePath,
+      width,
+      height,
+      fileSize: disk.fileSize,
+      exportedAt: exportedAtIso,
+      clipStartSec: envelope.startSec,
+      clipEndSec: envelope.endSec,
+      renderSignature: input.renderSignature,
+    }, result);
+    return { ...result, ...metadataFieldsFromExportRecord(dbRecord) };
   }
+
+  if (encodeResult.kind !== "memory") {
+    throw new Error("Disk export sink was unavailable.");
+  }
+
+  if (isTauri()) {
+    throw new Error(
+      "Disk export sink was unavailable. Export was not saved, check storage permissions and retry.",
+    );
+  }
+
+  const previewUrl = URL.createObjectURL(encodeResult.blob);
+  trackPreviewUrl(previewUrl, previewUrls);
+  const exportedAtIso = exportedAt.toISOString();
+  return {
+    id: exportId,
+    formatId: formatDef.id,
+    platform: formatDef.platform,
+    label: formatDef.label,
+    width,
+    height,
+    fileSize: encodeResult.blob.size,
+    previewUrl,
+    clipIndex: input.clipIndex,
+    exportedAt: exportedAtIso,
+    clipStartSec: envelope.startSec,
+    clipEndSec: envelope.endSec,
+    renderSignature: input.renderSignature,
+    blob: encodeResult.blob,
+  };
 }
 
 export interface RenderClipJobOutcome {
@@ -222,29 +225,48 @@ async function renderClipJob(
   const clipWindow: ClipperClipWindow = { segments: clip.segments };
   const envelope = { startSec: clip.startSec, endSec: clip.endSec };
 
-  const settled = await Promise.allSettled(
-    formats.map(async (formatDef): Promise<ClipperFormatResult> => {
-      const progressKey = renderProgressKey(input.clipIndex, formatDef.id);
-      const endFormat = clipperTimer(`pipeline[${runId}]: render ${formatDef.id}`);
-      const result = await renderFormatToResult(
-        rangeFile,
-        formatDef,
-        frameContext,
-        clipWindow,
-        clip,
-        envelope,
-        input,
-        {
-          signal: options.signal,
-          onProgress: (ratio) => reporter.renderProgress(progressKey, ratio),
-          reportFailure,
-        },
-        previewUrls,
-      );
-      endFormat();
-      return result;
-    }),
+  // Open every format's file first; a format that cannot be opened fails alone.
+  const prepared = await Promise.all(
+    formats.map((formatDef) => prepareFormatRender(formatDef, frameContext, input, runId)),
   );
+  const ready = prepared.filter((item) => !item.prepareFailure);
+  const outcomes = new Map<PreparedFormatRender, ClipperFormatRenderOutcome>();
+  if (ready.length > 0) {
+    // One decode of the range file feeds the encoders of all formats for this clip.
+    try {
+      const rendered = await renderClipperFormats(
+        rangeFile,
+        ready.map((item) => ({
+          formatDef: item.formatDef,
+          outputSink: item.sink?.writable,
+          onProgress: (ratio: number) =>
+            reporter.renderProgress(renderProgressKey(input.clipIndex, item.formatDef.id), ratio),
+          onDiagnostics: (details: RenderDiagnostics) => Object.assign(item.diagnostics, details),
+        })),
+        frameContext,
+        { signal: options.signal, clipWindow },
+      );
+      ready.forEach((item, index) => outcomes.set(item, rendered[index]!));
+    } catch (error) {
+      for (const item of ready) outcomes.set(item, { ok: false, error });
+    }
+  }
+
+  const settled: PromiseSettledResult<ClipperFormatResult>[] = [];
+  for (const item of prepared) {
+    try {
+      if (item.prepareFailure) throw item.prepareFailure.error;
+      const outcome = outcomes.get(item)!;
+      if (!outcome.ok) throw outcome.error;
+      const result = await finishFormatResult(item, outcome.result, clip, envelope, input, previewUrls);
+      item.endTimer();
+      settled.push({ status: "fulfilled", value: result });
+    } catch (error) {
+      reportFailure(error, item.diagnostics, options.signal);
+      if (item.sink) await item.sink.abort().catch(() => {});
+      settled.push({ status: "rejected", reason: error });
+    }
+  }
 
   const results: ClipperFormatResult[] = [];
   let error: unknown = null;

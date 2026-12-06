@@ -3,7 +3,8 @@ export {
   drawClipperPreviewFrame,
   resolveClipperOutputSize,
 } from "./frame-draw.util";
-export { renderClipperFormat } from "./format.util";
+export { renderClipperFormat, renderClipperFormats } from "./format.util";
+export type { ClipperFormatRenderOutcome, ClipperFormatRenderTarget } from "./format.util";
 export { resolveAutoFlipCropRect, resolveAutoFlipCropRender } from "./crop-resolvers.util";
 export { resolveClipperLayoutRender } from "./layout-resolvers.util";
 export { resolveClipperFrameGeometry } from "./frame-geometry.util";
