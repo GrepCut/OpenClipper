@@ -1,5 +1,8 @@
 use ffmpeg_next as ffmpeg;
-use ffmpeg_next::software::scaling::{context::Context as Scaler, flag::Flags};
+#[cfg(target_os = "macos")]
+pub(crate) use crate::video::ffmpeg::threaded_scale::ThreadedScaler as Scaler;
+#[cfg(not(target_os = "macos"))]
+pub(crate) use ffmpeg_next::software::scaling::context::Context as Scaler;
 use ffmpeg_next::{format::Pixel, media::Type};
 use std::thread;
 use std::time::Instant;
@@ -42,8 +45,8 @@ pub(crate) struct DecodeSessionMeta {
 }
 
 pub(crate) struct DecodeFrameState {
-    pub sample_scaler: Scaler,
-    pub histogram_scaler: Scaler,
+    pub sample_scaler: Option<Scaler>,
+    pub histogram_scaler: Option<Scaler>,
     pub histogram_frame: ffmpeg::frame::Video,
     pub sample_frame: ffmpeg::frame::Video,
     pub next_detection: f64,
@@ -123,6 +126,8 @@ impl DecodeSession {
         });
         let fast_decode_enabled = context.id() == ffmpeg::codec::Id::H264;
         let mut decoder_builder = context.decoder();
+        #[cfg(target_os = "macos")]
+        crate::video::ffmpeg::videotoolbox::configure(&mut decoder_builder);
         if fast_decode_enabled {
             unsafe {
                 (*decoder_builder.as_mut_ptr()).flags2 |= ffmpeg::ffi::AV_CODEC_FLAG2_FAST as i32;
@@ -149,30 +154,6 @@ impl DecodeSession {
             (((source_width as f64 * histogram_scale).round() as u32).max(2)) & !1;
         let histogram_height =
             (((source_height as f64 * histogram_scale).round() as u32).max(2)) & !1;
-        let sample_scaler = Scaler::get(
-            decoder.format(),
-            source_width,
-            source_height,
-            Pixel::RGB24,
-            sample_raw_width,
-            sample_raw_height,
-            Flags::BICUBIC,
-        )
-        .map_err(|error| {
-            NativeVisionError::new("decode_failed", format!("Sample scaler: {error}"), true)
-        })?;
-        let histogram_scaler = Scaler::get(
-            decoder.format(),
-            source_width,
-            source_height,
-            Pixel::RGB24,
-            histogram_width,
-            histogram_height,
-            Flags::POINT,
-        )
-        .map_err(|error| {
-            NativeVisionError::new("decode_failed", format!("Histogram scaler: {error}"), true)
-        })?;
         let histogram_frame =
             ffmpeg::frame::Video::new(Pixel::RGB24, histogram_width, histogram_height);
         let sample_frame =
@@ -201,8 +182,8 @@ impl DecodeSession {
                 rotation,
             },
             state: DecodeFrameState {
-                sample_scaler,
-                histogram_scaler,
+                sample_scaler: None,
+                histogram_scaler: None,
                 histogram_frame,
                 sample_frame,
                 next_detection: start_time,

@@ -1,3 +1,3 @@
 pub mod bytetrack;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod winml;

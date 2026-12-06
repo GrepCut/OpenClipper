@@ -1,0 +1,22 @@
+{
+  "bundle": {
+    "targets": [
+      "app"
+    ],
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "minimumSystemVersion": "26.0",
+      "signingIdentity": "-",
+      "files": {
+        "MacOS/open-clipper-mcp": "bin/open-clipper-mcp-aarch64-apple-darwin"
+      },
+      "hardenedRuntime": false
+    },
+    "resources": {
+      "resources/models/clipper-vision-macos/": "resources/models/clipper-vision-macos/"
+    }
+  },
+  "build": {
+    "beforeDevCommand": "node scripts/stage-open-clipper-mcp.mjs --dev && npm run dev:tauri"
+  }
+}

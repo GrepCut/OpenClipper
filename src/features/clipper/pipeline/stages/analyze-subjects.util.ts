@@ -249,7 +249,7 @@ export async function runAnalyzeSubjectsStage(
       clipperLog("autoflip replay input not written", { error: String(error) }));
   }
   const blob = buildAutoFlipTrack(autoFlipInput);
-  blob.engine = "winml";
+  blob.engine = session.faceCache?.analysisEngine ?? pending?.engine ?? "winml";
   blob.analyzerVersion = activeSpeakerAnalyzerVersion(session.detectActiveSpeaker);
   if (blob.activeSpeakerTelemetry) {
     const telemetry = blob.activeSpeakerTelemetry;

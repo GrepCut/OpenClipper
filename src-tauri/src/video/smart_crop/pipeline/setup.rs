@@ -8,7 +8,7 @@ use super::super::internal::{
     FaceJob, FaceWorkerMsg, ObjectJob, ObjectWorkerMsg, VisionAblationConfig, WorkerMetrics,
     FACE_WORKERS, OBJECT_FRAME_CAPACITY, OBJECT_WORKERS, QUEUE_CAPACITY,
 };
-use super::super::vision::{fp16_variant_path, resource_paths, NativeVisionError};
+use super::super::vision::{fp16_variant_path, model_file, resource_paths, NativeVisionError};
 use super::super::vision_logic::{FACE_CANVAS, FACE_SINGLE_VIEWS};
 use super::super::workers::{
     spawn_face_policy, spawn_face_worker, spawn_object_policy, spawn_object_worker,
@@ -46,7 +46,7 @@ impl PipelineSetup {
         let face_view_paths: Vec<PathBuf> = std::iter::once(FACE_CANVAS)
             .chain(FACE_SINGLE_VIEWS)
             .flat_map(|view| view.shapes().iter().map(move |&shape| view.file(shape)))
-            .map(|file| face_root.join(file))
+            .map(|file| model_file(&face_root, &file))
             .collect();
         let pose_model_path = resources.pose;
         let yolox_model_path = resources.yolox;

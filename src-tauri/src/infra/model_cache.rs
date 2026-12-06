@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
@@ -89,6 +89,18 @@ fn expected_model(remote_path: &str) -> Result<ModelManifestFile, String> {
         .into_iter()
         .find(|file| file.path == path)
         .ok_or_else(|| format!("Model is not published in CDN manifest: {remote_path}"))
+}
+
+/// CDN paths (`models/...`, no leading slash) published under `prefix`, for
+/// multi-file assets such as Core ML packages.
+pub fn manifest_paths_under(prefix: &str) -> Result<Vec<String>, String> {
+    let prefix = prefix.trim_start_matches('/');
+    Ok(load_model_manifest()?
+        .files
+        .into_iter()
+        .map(|file| file.path)
+        .filter(|path| path.starts_with(prefix))
+        .collect())
 }
 
 fn file_matches_manifest(path: &PathBuf, expected: &ModelManifestFile) -> Result<bool, String> {
@@ -206,6 +218,54 @@ pub fn download_model_file_to_cache(
         CacheState::VerifiedInMemory | CacheState::VerifiedOnDisk => Ok(()),
         CacheState::NeedsDownload => download_to_cache(app, local, remote_path, &expected),
     }
+}
+
+/// Best effort: fetches a model's macOS-only Core ML package listed in the CDN
+/// manifest (`models/macos/<model>/`, next to `models/<model>/`). `marker`, the file
+/// whose presence means the package is complete, is fetched last.
+#[cfg(target_os = "macos")]
+pub fn download_macos_package(app: &AppHandle, model_dir: &Path, marker: &str) {
+    let (Some(models_root), Some(name)) = (model_dir.parent(), model_dir.file_name().and_then(|name| name.to_str())) else {
+        return;
+    };
+    let mut files = match manifest_paths_under(&format!("models/macos/{name}/")) {
+        Ok(files) => files,
+        Err(error) => {
+            log::info!("{name} Core ML package not fetched: {error}");
+            return;
+        }
+    };
+    let marker = format!("/{marker}");
+    files.sort_by_key(|path| path.ends_with(&marker));
+    for remote in files {
+        let Some(relative) = remote.strip_prefix("models/") else {
+            continue;
+        };
+        if let Err(error) = download_model_file_to_cache(app, &models_root.join(relative), &format!("/{remote}")) {
+            log::warn!("{name} Core ML package download stopped at {remote}: {error}");
+            return;
+        }
+    }
+}
+
+/// Installs from before a package was published fetch it on first use, in the
+/// background; the next run picks it up. `fetching` keeps one download per package.
+#[cfg(target_os = "macos")]
+pub fn fetch_macos_package_in_background(
+    app: &AppHandle,
+    model_dir: &Path,
+    marker: &'static str,
+    fetching: &'static std::sync::atomic::AtomicBool,
+) {
+    use std::sync::atomic::Ordering;
+    if fetching.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (app, model_dir) = (app.clone(), model_dir.to_path_buf());
+    std::thread::spawn(move || {
+        download_macos_package(&app, &model_dir, marker);
+        fetching.store(false, Ordering::Release);
+    });
 }
 
 pub fn models_protocol_handler(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {

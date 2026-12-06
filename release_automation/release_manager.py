@@ -12,13 +12,17 @@ The hardened flow is:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
+import os
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,6 +46,7 @@ ROLLBACK_ROOT = SCRIPT_DIR / "_rolled_back"
 
 PRODUCT_NAME = "Open Clipper"
 DEFAULT_BASE_URL = "https://updates.openclipper.grepcut.com"
+MACOS_PLATFORM = "darwin-aarch64"
 PLATFORM_KEY = "windows-x86_64"
 PLATFORM_DIR = Path("windows") / "x86_64"
 DEFAULT_CHANNEL = "stable"
@@ -338,6 +343,8 @@ def write_prepared_release(version: str, *, channel: str = DEFAULT_CHANNEL) -> N
 
 
 def installer_exe_name(version: str, product_name: str = PRODUCT_NAME) -> str:
+    if PLATFORM_KEY == MACOS_PLATFORM:
+        return f"{product_name}_{version}_aarch64.app.tar.gz"
     return f"{product_name}_{version}_x64-setup.exe"
 
 
@@ -588,7 +595,7 @@ def build_latest_manifest(
 ) -> dict[str, Any]:
     filename = installer_exe_name(version)
     encoded_filename = quote(filename)
-    url = f"{base_url}/windows/x86_64/releases/{version}/{encoded_filename}"
+    url = f"{base_url}/{PLATFORM_DIR.as_posix()}/releases/{version}/{encoded_filename}"
     return {
         "version": version,
         "notes": notes,
@@ -602,8 +609,73 @@ def build_latest_manifest(
     }
 
 
+def verify_macos_build(version: str) -> BuiltArtifacts:
+    if sys.platform != "darwin":
+        fail("Verify the macOS package on an Apple Silicon Mac.")
+    archive = BUNDLE_DIR / "macos" / f"{PRODUCT_NAME}.app.tar.gz"
+    signature = archive.with_suffix(".gz.sig")
+    if not archive.is_file() or not signature.is_file():
+        fail("Missing macOS updater archive or signature. Run npm run tauri:build:release.")
+    minisign = shutil.which("minisign")
+    if not minisign:
+        fail("Install minisign with brew install minisign to verify the updater signature.")
+
+    key = os.getenv("OPEN_CLIPPER_UPDATER_PUBKEY")
+    for name in (".env.production", ".env"):
+        env_file = REPO_ROOT / name
+        if not key and env_file.is_file():
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                variable, equals, value = line.partition("=")
+                if equals and variable.strip() == "OPEN_CLIPPER_UPDATER_PUBKEY":
+                    key = value.strip().strip("'\"")
+    if not key:
+        fail("Set OPEN_CLIPPER_UPDATER_PUBKEY to verify the macOS updater archive.")
+
+    with tempfile.TemporaryDirectory(prefix="open-clipper-release-") as directory:
+        work = Path(directory)
+        public_key = work / "updater.pub"
+        minisign_sig = work / "updater.minisig"
+        try:
+            public_key.write_bytes(base64.b64decode(key.strip(), validate=True))
+            minisign_sig.write_bytes(base64.b64decode(signature.read_text().strip(), validate=True))
+            subprocess.run(
+                [minisign, "-Vm", archive, "-x", minisign_sig, "-p", public_key],
+                check=True,
+            )
+            with tarfile.open(archive, "r:gz") as bundle:
+                bundle.extractall(work, filter="data")
+            app = work / f"{PRODUCT_NAME}.app"
+            contents = app / "Contents"
+            with (contents / "Info.plist").open("rb") as handle:
+                info = plistlib.load(handle)
+            if info["CFBundleShortVersionString"] != version:
+                fail(f"macOS archive is version {info['CFBundleShortVersionString']}, expected {version}")
+            for binary in (info["CFBundleExecutable"], "open-clipper-mcp"):
+                executable = contents / "MacOS" / binary
+                architectures = subprocess.check_output(["lipo", "-archs", executable], text=True).strip()
+                if architectures != "arm64":
+                    fail(f"Expected arm64 executable at {executable}, found {architectures}")
+            subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+            if os.getenv("OPEN_CLIPPER_MACOS_AD_HOC") == "1":
+                signing_details = subprocess.check_output(
+                    ["codesign", "--display", "--verbose=2", app],
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                if "Signature=adhoc" not in signing_details.splitlines():
+                    fail("Expected an ad hoc signature for this macOS release.")
+                print("Verified ad hoc macOS bundle and Tauri updater signature.")
+            else:
+                subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+        except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+            fail(f"macOS updater verification failed: {error}")
+    return BuiltArtifacts(version, archive, signature, None, None)
+
+
 def verify_build_version(expected_version: str) -> BuiltArtifacts:
     manifest_version = assert_manifest_versions(expected_version)
+    if PLATFORM_KEY == MACOS_PLATFORM:
+        return verify_macos_build(manifest_version)
     artifacts = find_built_artifacts(expected_version)
     if artifacts.version != manifest_version:
         fail(
@@ -652,9 +724,10 @@ def prepare(args: argparse.Namespace) -> None:
 def verify_build(args: argparse.Namespace) -> None:
     expected_version = resolve_expected_version(args.version)
     artifacts = verify_build_version(expected_version)
-    verify_installer_runtime_dlls(artifacts.exe)
+    if PLATFORM_KEY != MACOS_PLATFORM:
+        verify_installer_runtime_dlls(artifacts.exe)
     print(f"Verified build for {expected_version}")
-    print(f"Installer: {artifacts.exe}")
+    print(f"Artifact: {artifacts.exe}")
     if artifacts.msi:
         print(f"MSI: {artifacts.msi}")
 
@@ -788,7 +861,7 @@ def rollback(args: argparse.Namespace) -> None:
     if args.dry_run:
         print(f"Would roll back {PLATFORM_KEY} from {active_version} to {previous_version or 'none'}")
         print(f"Would move {active_dir} into {ROLLBACK_ROOT}")
-        if previous_version:
+        if previous_version and PLATFORM_KEY != MACOS_PLATFORM:
             sync_project_versions(previous_version, dry_run=True)
         else:
             print("Would leave manifest versions unchanged because there is no previous active version.")
@@ -796,7 +869,7 @@ def rollback(args: argparse.Namespace) -> None:
 
     rollback_stamp = utc_now().replace(":", "").replace("-", "")
     if active_dir.exists():
-        rollback_target = ROLLBACK_ROOT / f"{rollback_stamp}_{active_version}"
+        rollback_target = ROLLBACK_ROOT / PLATFORM_DIR / f"{rollback_stamp}_{active_version}"
         ensure_inside(rollback_target, SCRIPT_DIR)
         rollback_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(active_dir), str(rollback_target))
@@ -827,16 +900,17 @@ def rollback(args: argparse.Namespace) -> None:
         )
         atomic_write_json(latest_path(), latest, root=SCRIPT_DIR)
         history["active"][PLATFORM_KEY] = previous_version
-        sync_project_versions(previous_version)
-        write_prepared_release(previous_version)
+        if PLATFORM_KEY != MACOS_PLATFORM:
+            sync_project_versions(previous_version)
+            write_prepared_release(previous_version)
     else:
         latest = latest_path()
         if latest.exists():
             latest.unlink()
         history["active"].pop(PLATFORM_KEY, None)
-        if PREPARED_RELEASE_PATH.exists():
+        if PLATFORM_KEY != MACOS_PLATFORM and PREPARED_RELEASE_PATH.exists():
             PREPARED_RELEASE_PATH.unlink()
-        print("Prepared release metadata removed because there is no previous active version.")
+            print("Prepared release metadata removed because there is no previous active version.")
 
     history["rollbacks"].append(
         {
@@ -879,6 +953,11 @@ def status(_: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Prepare local R2 release mirror for Open Clipper.")
+    parser.add_argument(
+        "--platform",
+        choices=("windows-x86_64", MACOS_PLATFORM),
+        default=MACOS_PLATFORM if sys.platform == "darwin" else "windows-x86_64",
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     prepare_parser = subparsers.add_parser(
@@ -943,8 +1022,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    global PLATFORM_KEY, PLATFORM_DIR
     parser = build_parser()
     args = parser.parse_args()
+    PLATFORM_KEY = args.platform
+    PLATFORM_DIR = Path(*PLATFORM_KEY.split("-", 1))
     args.func(args)
 
 

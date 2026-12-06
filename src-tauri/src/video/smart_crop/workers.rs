@@ -20,7 +20,7 @@ use super::preprocess::{
     prepare_face_input_into, prepare_movenet_into, quality_face_tiles, quality_object_tiles,
     ModelFrame, RgbImage,
 };
-use super::vision::{NativeVisionDevice, NativeVisionError, NativeVisionModel, VisionModel};
+use super::vision::{model_file, NativeVisionDevice, NativeVisionError, NativeVisionModel, VisionModel};
 use super::vision_logic::{
     box_iou, decode_canvas_view, decode_movenet, decode_single_view, detect_motion_saliency,
     fuse_views, merge_subject_detections, weighted_face_nms, AutoFlipFaceDetection, FaceViewShape,
@@ -97,11 +97,16 @@ fn face_session<'a, K: std::hash::Hash + Eq>(
 ) -> Result<&'a mut NativeVisionModel, NativeVisionError> {
     Ok(match models.entry(key) {
         Entry::Occupied(entry) => entry.into_mut(),
-        Entry::Vacant(entry) => entry.insert(NativeVisionModel::create_ort(
-            path,
-            input_name,
-            output_names,
-        )?),
+        Entry::Vacant(entry) => {
+            let model = NativeVisionModel::create_ort(path, input_name, output_names)?;
+            #[cfg(target_os = "macos")]
+            log::info!(
+                "Face model {} running on ORT device={:?}",
+                path.file_name().and_then(|name| name.to_str()).unwrap_or("?"),
+                model.device()
+            );
+            entry.insert(model)
+        }
     })
 }
 
@@ -129,7 +134,7 @@ fn evaluate_face_canvas(
     let model = face_session(
         models,
         shape,
-        &model_root.join(FACE_CANVAS.file(shape)),
+        &model_file(model_root, &FACE_CANVAS.file(shape)),
         FACE_CANVAS_INPUT,
         &FACE_CANVAS_OUTPUTS,
     )?;

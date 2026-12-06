@@ -122,3 +122,31 @@ cut uses H.264 while the original source stays intact.
 
 Frontend preparation and restore tests use Vitest directly:
 `npx vitest run src/features/clipper/lib/media/media-preflight.util.test.ts src/features/clipper/pipeline/stages/trim.util.test.ts`.
+
+
+## macOS (Apple Silicon)
+
+Use Python 3.12+, `minisign` (available via Homebrew), and the native setup in the project README. Configure the Tauri updater environment variables described above. For a notarized release, configure the Apple Developer ID Application signing identity in `APPLE_SIGNING_IDENTITY` or `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD`. For notarization use `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`, and `APPLE_API_KEY_PATH`.
+
+```sh
+npm run release:desktop
+npm run release:promote
+```
+
+The first command prepares the version and builds and verifies the notarized application and Tauri-signed `Open Clipper.app.tar.gz`. Promotion writes the per-platform manifest and archive under `r2_mirror/darwin/aarch64/`. Upload that directory to the existing R2 mirror and activate the version under **Open Clipper Updates** using the `darwin-aarch64` URL and signature from `latest.json`. If the version already exists for another platform, add the macOS asset to that release before activating it. The desktop app checks quietly at startup and installs after the user selects the existing update button in Settings.
+
+The release manager selects the native platform by default. Use `python3 release_automation/release_manager.py --platform darwin-aarch64 status` to inspect the local macOS mirror. Deploy the platform activation migration with the backend before activating the first macOS release.
+
+
+### macOS ad hoc releases
+
+For a test release, use the Tauri updater keys from the regular release flow and opt into ad hoc application signing. The shell variable applies to building, verification, and promotion. On a Mac receiving the app for the first time, Gatekeeper may require approval under **System Settings → Privacy & Security → Open Anyway**. Distribute the resulting archive as a test release, for example on the `beta` channel if the build endpoint points to that channel.
+
+```sh
+(
+  export OPEN_CLIPPER_MACOS_AD_HOC=1
+  npm run release:desktop && npm run release:promote
+)
+```
+
+Ad hoc promotion writes the Tauri-signed update archive, signature, and manifest under the same `darwin/aarch64/` mirror. Verification still checks the archive version, arm64 binaries, macOS code signature, and Tauri signature.

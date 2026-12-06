@@ -1,3 +1,5 @@
+use ffmpeg_next::software::scaling::flag::Flags;
+use ffmpeg_next::{format::Pixel, frame::Video};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,7 +11,7 @@ use super::super::internal::{
     DETECTION_FPS, FACE_BUCKET_INTERVAL, OBJECT_FRAME_CAPACITY,
 };
 use super::super::vision::NativeVisionError;
-use super::decode_session::{DecodeFrameState, DecodeSessionMeta};
+use super::decode_session::{DecodeFrameState, DecodeSessionMeta, Scaler};
 use super::setup::PipelineSetup;
 use super::types::{NativeVisionProgress, RgbColor, StaticFeatureSample};
 use crate::video::ffmpeg::border::detect_border_features;
@@ -33,6 +35,30 @@ fn record_scene_cut(state: &mut DecodeFrameState, time: f64, set_pending: bool) 
     if set_pending {
         state.pending_scene_cut = true;
     }
+}
+
+fn scale_frame(
+    scaler: &mut Option<Scaler>,
+    input: &Video,
+    output: &mut Video,
+    flags: Flags,
+) -> Result<(), NativeVisionError> {
+    let error = |error| NativeVisionError::new("decode_failed", format!("Frame scale: {error}"), true);
+    if scaler.as_ref().is_none_or(|scaler| {
+        let spec = scaler.input();
+        spec.format != input.format() || spec.width != input.width() || spec.height != input.height()
+    }) {
+        *scaler = Some(Scaler::get(
+            input.format(),
+            input.width(),
+            input.height(),
+            Pixel::RGB24,
+            output.width(),
+            output.height(),
+            flags,
+        ).map_err(error)?);
+    }
+    scaler.as_mut().expect("scaler initialized").run(input, output).map_err(error)
 }
 
 pub(crate) fn process_decoded_frame(
@@ -69,15 +95,20 @@ pub(crate) fn process_decoded_frame(
     let relative = timestamp - meta.start_time;
     state.frame_timestamps.push(relative);
 
+    #[cfg(target_os = "macos")]
+    let transferred = crate::video::ffmpeg::videotoolbox::map(decoded)
+        .map_err(|error| NativeVisionError::new("decode_failed", format!("VideoToolbox map: {error}"), true))?;
+    #[cfg(target_os = "macos")]
+    let decoded = transferred.as_ref().unwrap_or(decoded);
+    #[cfg(target_os = "macos")]
+    if state.frame_timestamps.len() == 1 {
+        log::info!("Native analysis decode: {}", if transferred.is_some() { "VideoToolbox" } else { "FFmpeg CPU" });
+    }
+
     // Shot boundary on every decoded frame (AutoFlip cadence).
     {
         let started = Instant::now();
-        state
-            .histogram_scaler
-            .run(decoded, &mut state.histogram_frame)
-            .map_err(|error| {
-                NativeVisionError::new("decode_failed", format!("Histogram scale: {error}"), true)
-            })?;
+        scale_frame(&mut state.histogram_scaler, decoded, &mut state.histogram_frame, Flags::POINT)?;
         let histogram = compute_autoflip_histogram_raw(
             state.histogram_frame.data(0),
             state.histogram_frame.stride(0),
@@ -106,12 +137,7 @@ pub(crate) fn process_decoded_frame(
         }
     }
     let started = Instant::now();
-    state
-        .sample_scaler
-        .run(decoded, &mut state.sample_frame)
-        .map_err(|error| {
-            NativeVisionError::new("decode_failed", format!("Sample scale: {error}"), true)
-        })?;
+    scale_frame(&mut state.sample_scaler, decoded, &mut state.sample_frame, Flags::BICUBIC)?;
     state.t_sample_scale += started.elapsed().as_micros();
     let started = Instant::now();
     let raw = copy_rgb(

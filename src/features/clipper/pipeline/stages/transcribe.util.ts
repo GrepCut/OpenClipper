@@ -232,12 +232,16 @@ export async function runTranscribeStage(
           reporter.stage("transcribing", `Transcribing with ${modelName}…`);
           return;
         }
+        // On macOS the probe may deliberately choose CPU, so it is not a failure there.
+        const onMac = globalThis.navigator?.userAgent.includes("Macintosh") ?? false;
         const runtime =
           progress.provider === "directml"
             ? "GPU (DirectML)"
-            : progress.provider === "cpu"
-              ? "CPU fallback"
-              : "speech model";
+            : progress.provider === "coreml"
+              ? "Core ML (GPU/Neural Engine)"
+              : progress.provider === "cpu"
+                ? onMac ? "CPU" : "CPU fallback"
+                : "speech model";
         if (progress.phase === "loading") {
           if (progress.ratio >= 1) {
             reporter.stageProgress(LOAD_END);

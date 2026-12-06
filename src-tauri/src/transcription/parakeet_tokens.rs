@@ -220,15 +220,19 @@ pub fn merge_sentencepiece_tokens(tokens: &[TimestampedToken]) -> Vec<Transcript
     let mut current_start_ms = tokens[0].start_ms;
     let mut current_end_ms = tokens[0].end_ms;
 
+    // A bare space token (Parakeet emits one before numbers) opens the next word.
+    let mut space_pending = false;
     for token in tokens {
         let piece = normalize_token_text(&token.text);
         if piece.is_empty() {
             current_end_ms = current_end_ms.max(token.end_ms);
+            space_pending |= is_word_start(&token.text);
             continue;
         }
 
         let starts_new_word =
-            words.is_empty() || current_text.is_empty() || is_word_start(&token.text);
+            current_text.is_empty() || space_pending || is_word_start(&token.text);
+        space_pending = false;
 
         if starts_new_word && !current_text.is_empty() {
             words.push(TranscriptionWord {
@@ -369,6 +373,25 @@ mod tests {
             timestamped[1].end_ms - timestamped[1].start_ms
                 >= timestamped[0].end_ms - timestamped[0].start_ms
         );
+    }
+
+    #[test]
+    fn merges_pieces_into_words_from_the_first_token() {
+        let token = |text: &str, start_ms| TimestampedToken {
+            text: text.into(),
+            start_ms,
+            end_ms: start_ms + 80,
+        };
+        let words = merge_sentencepiece_tokens(&[
+            token("Co", 0),
+            token("ś", 80),
+            token(" was", 160),
+            token(" ", 240),
+            token("11", 320),
+            token(".", 400),
+        ]);
+        let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["Coś", "was", "11."]);
     }
 
     #[test]

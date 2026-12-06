@@ -99,8 +99,12 @@ impl VideoPipe {
         let decoder = codec::context::Context::from_parameters(stream.parameters())
             .and_then(|c| c.decoder().video())
             .map_err(|e| e.to_string())?;
-        let codec = encoder::find_by_name("h264_mf")
-            .ok_or("H.264 Media Foundation encoder is unavailable. Update Windows and retry.")?;
+        #[cfg(windows)]
+        let encoder_name = "h264_mf";
+        #[cfg(target_os = "macos")]
+        let encoder_name = "h264_videotoolbox";
+        let codec = encoder::find_by_name(encoder_name)
+            .ok_or_else(|| format!("H.264 recovery encoder {encoder_name} is unavailable."))?;
         let mut encoder = codec::context::Context::new_with_codec(codec)
             .encoder()
             .video()
@@ -143,7 +147,10 @@ impl VideoPipe {
         encoder.set_max_b_frames(0);
         encoder.set_flags(codec::Flags::GLOBAL_HEADER);
         let mut opts = ffmpeg::Dictionary::new();
+        #[cfg(windows)]
         opts.set("hw_encoding", "0");
+        #[cfg(target_os = "macos")]
+        opts.set("allow_sw", "1");
         let encoder = encoder.open_as_with(codec, opts).map_err(|e| {
             format!("Cannot start H.264 recovery encoder: {e}. Your original file is preserved.")
         })?;
@@ -640,6 +647,7 @@ mod tests {
         assert_eq!(fs::read(root.0.join(name)).unwrap(), b"verified range");
     }
 
+    #[cfg(windows)]
     #[test]
     fn commit_failure_preserves_the_old_range_and_the_verified_candidate() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -663,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg CLI and Windows Media Foundation; run explicitly on Windows"]
+    #[ignore = "requires FFmpeg CLI and a platform H.264 encoder"]
     fn repair_commit_reopen_and_studio_use_the_same_compatible_range() {
         let root = Fixture::new();
         let original = root.0.join("original.mp4");
@@ -727,6 +735,7 @@ mod tests {
         assert_eq!(fs::read(original).unwrap(), original_bytes);
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "FFmpeg/MF memory regression; run alone with --ignored --nocapture --test-threads=1"]
     fn long_repair_keeps_packet_memory_bounded() {
@@ -798,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg CLI and Windows Media Foundation; run explicitly on Windows"]
+    #[ignore = "requires FFmpeg CLI and a platform H.264 encoder"]
     fn repairs_mpeg4_and_96khz_audio_reuses_cache_and_cleans_cancelled_jobs() {
         let root =
             std::env::temp_dir().join(format!("clipper-repair-smoke-{}", uuid::Uuid::new_v4()));

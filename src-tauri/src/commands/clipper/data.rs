@@ -49,17 +49,17 @@ pub fn commit_clipper_prepared_range(
     prepared_file_name: String,
     source_revision: String,
 ) -> Result<String, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let directory = clipper_project_data_dir(&app, &project_id)?;
         crate::video::ffmpeg::compatible_media::commit_prepared_range(
             &directory, &prepared_file_name, &source_revision,
         )
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (app, project_id, prepared_file_name, source_revision);
-        Err("Media recovery requires Windows.".into())
+        Err("Media recovery is unavailable on this platform.".into())
     }
 }
 

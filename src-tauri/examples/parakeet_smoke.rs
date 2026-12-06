@@ -8,8 +8,8 @@
 //!     "public/models/nemo-parakeet-tdt-0.6b-v3-int8" \
 //!     "public/models/nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/de.wav"
 
-use tauri_app_lib::transcription::parakeet_probe::{default_thread_count, select_provider};
-use tauri_app_lib::transcription::parakeet_provider::ParakeetProvider;
+use std::path::Path;
+use tauri_app_lib::transcription::parakeet_probe::{default_thread_count, load_preferred};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -21,17 +21,15 @@ fn main() {
     let model_dir = &args[1];
     let wav_path = &args[2];
     let threads = default_thread_count();
-    let (provider, _) = select_provider(std::path::Path::new(model_dir), threads);
-
     println!("Loading model from: {model_dir}");
-    println!("Provider: {provider} (threads={threads})");
-    let provider = match ParakeetProvider::load_with_provider(model_dir, &provider, threads) {
-        Ok(provider) => provider,
+    let (mut provider, name) = match load_preferred(Path::new(model_dir), threads) {
+        Ok(selected) => selected,
         Err(error) => {
             eprintln!("Failed to load model: {error}");
             std::process::exit(1);
         }
     };
+    println!("Provider: {name} (threads={threads})");
 
     println!("Transcribing: {wav_path}");
     match provider.transcribe_wav(wav_path) {

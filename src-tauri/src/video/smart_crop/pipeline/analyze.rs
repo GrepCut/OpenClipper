@@ -274,3 +274,73 @@ mod windows_pipeline_soak_tests {
         );
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_pipeline_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires OPEN_CLIPPER_MACOS_TEST_VIDEO pointing to a short H.264 fixture"]
+    fn analyzes_video_on_apple_silicon() {
+        struct StderrLogger;
+        impl log::Log for StderrLogger {
+            fn enabled(&self, metadata: &log::Metadata) -> bool {
+                metadata.target().starts_with("open_clipper") || metadata.target().starts_with("tauri_app_lib")
+            }
+            fn log(&self, record: &log::Record) {
+                if self.enabled(record.metadata()) {
+                    eprintln!("[{}] {}", record.level(), record.args());
+                }
+            }
+            fn flush(&self) {}
+        }
+        // Shows device-selection reasons (Core ML fallbacks) when run with --nocapture.
+        let _ = log::set_logger(&StderrLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
+        let path = std::env::var("OPEN_CLIPPER_MACOS_TEST_VIDEO").unwrap();
+        let start = std::env::var("OPEN_CLIPPER_MACOS_TEST_START")
+            .map_or(0.0, |value| value.parse().unwrap());
+        let end = std::env::var("OPEN_CLIPPER_MACOS_TEST_END")
+            .map_or(start + 2.0, |value| value.parse().unwrap());
+        let started = std::time::Instant::now();
+        let output = std::env::var_os("OPEN_CLIPPER_MACOS_TEST_JSON");
+        let mut faces = Vec::new();
+        let mut subjects = Vec::new();
+        let summary = analyze(
+            path,
+            start,
+            end,
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+            Arc::new(AtomicBool::new(false)),
+            true,
+            false,
+            VisionAblationConfig::default(),
+            |progress| {
+                if output.is_some() {
+                    faces.extend(progress.face_sample);
+                    faces.extend(progress.face_samples.into_iter().flatten());
+                    subjects.extend(progress.subject_sample);
+                    subjects.extend(progress.subject_samples.into_iter().flatten());
+                }
+                Ok(())
+            },
+        )
+        .expect("Apple Silicon analysis");
+        assert_eq!(summary.engine, "coreml");
+        assert!(!summary.frame_timestamps.is_empty());
+        assert!(summary.subject_sample_count > 0);
+        if let Some(output) = output {
+            let file = std::fs::File::create(output).unwrap();
+            serde_json::to_writer(file, &serde_json::json!({
+                "summary": &summary,
+                "faceSamples": faces,
+                "subjectSamples": subjects,
+            })).unwrap();
+        }
+        eprintln!(
+            "Native analysis: {:?}; face={:?}, object={:?}, pose={:?}; frames={}; face_samples={}; subject_samples={}; cuts={}",
+            started.elapsed(), summary.face_device, summary.object_device,
+            summary.pose_device, summary.frame_timestamps.len(), summary.face_sample_count,
+            summary.subject_sample_count, summary.scene_cut_timestamps.len(),
+        );
+    }
+}

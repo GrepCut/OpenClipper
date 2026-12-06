@@ -40,7 +40,7 @@ function clipperByteTrackTrackingMode(): "bytetrack-v2" | "off" {
     : "bytetrack-v2";
 }
 
-async function detectWinMlMedia(
+async function detectNativeMedia(
   source: NonNullable<PrefillFaceSampleCacheOptions["nativeSource"]>,
   cache: FaceSampleCache,
   ingestFaces: boolean,
@@ -71,7 +71,7 @@ async function detectWinMlMedia(
       onNativePhase?.(progress.phase);
     }
     if (progress.phase === "initializing")
-      onPhase?.("Initializing native vision (WinML)…");
+      onPhase?.("Initializing native vision…");
     else if (progress.phase === "decoding")
       onPhase?.("Decoding video and analyzing action…");
     else if (progress.phase === "draining")
@@ -81,7 +81,7 @@ async function detectWinMlMedia(
     else if (progress.phase === "inferencing")
       onPhase?.("Detecting faces & tracking action…");
   };
-  onPhase?.("Initializing native vision (WinML)…");
+  onPhase?.("Initializing native vision…");
   const started = performance.now();
   const jobId = createTauriNativeJobId("winml");
   const summary = await runTauriNativeJob<
@@ -122,7 +122,7 @@ async function detectWinMlMedia(
       subjectSamples[0].activeSpeakerDisabledReason = speaker.disabledReason;
     }
   }
-  cache.analysisEngine = "winml";
+  cache.analysisEngine = summary.engine;
   cache.analysisModelVersion = summary.modelVersion;
   if (ingestFaces) {
     cache.bulkIngest(faceSamples);
@@ -130,7 +130,7 @@ async function detectWinMlMedia(
   for (const cutTime of summary.sceneCutTimestamps) {
     cache.markSceneCut(cutTime);
   }
-  clipperLog("face analysis: WinML pipeline completed", {
+  clipperLog("face analysis: native pipeline completed", {
     durationSec: Math.round((performance.now() - started) / 100) / 10,
     faceDevice: summary.faceDevice,
     objectDevice: summary.objectDevice,
@@ -147,8 +147,8 @@ async function detectWinMlMedia(
 }
 
 /**
- * Prefills the face sample cache via the native WinML pipeline. Requires a
- * native trimmed video path (desktop Windows only).
+ * Prefills the face sample cache via the native desktop vision pipeline. Requires a
+ * native trimmed video path.
  */
 export async function prefillFaceSampleCache(
   _file: File,
@@ -169,7 +169,7 @@ export async function prefillFaceSampleCache(
     throw new Error("Smart crop requires a native trimmed video path.");
   }
   onNativePhase?.("winml");
-  return detectWinMlMedia(
+  return detectNativeMedia(
     nativeSource,
     cache,
     ingestFaces,

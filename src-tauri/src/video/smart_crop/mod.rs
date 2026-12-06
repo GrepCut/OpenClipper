@@ -1,15 +1,15 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod decode;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod diagnostics;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod internal;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod pipeline;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod preprocess;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod vision;
 pub mod vision_logic;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod workers;

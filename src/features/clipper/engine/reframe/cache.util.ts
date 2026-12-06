@@ -21,7 +21,7 @@ export class FaceSampleCache {
   private sortedCache: FaceBoxSample[] | null = null;
   private revision = 0;
   readonly intervalSec: number;
-  analysisEngine: "winml" = "winml";
+  analysisEngine: "winml" | "coreml" = "winml";
   analysisModelVersion = "winml-clipper-vision";
 
   constructor(
@@ -81,8 +81,8 @@ export function hydrateFaceSampleCache(
   cache: FaceSampleCache,
   blob: ClipperFaceSamplesBlob,
 ): void {
-  if (blob.engine && blob.engine !== "winml") return;
-  cache.analysisEngine = "winml";
+  if (blob.engine === "wasm") return;
+  cache.analysisEngine = blob.engine ?? "winml";
   cache.analysisModelVersion = blob.modelVersion ?? "winml-clipper-vision";
   cache.bulkIngest(blob.samples);
 }

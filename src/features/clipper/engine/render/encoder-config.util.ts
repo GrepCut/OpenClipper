@@ -1,4 +1,5 @@
 import { canEncodeVideo, type VideoEncodingConfig } from "mediabunny";
+import { isTauri } from "../../../../shared/utils/platform.util";
 
 // H.264 picture-size and bitrate limits, matching Mediabunny's level selection.
 const LEVELS = [
@@ -18,11 +19,19 @@ export async function resolveClipperEncoderConfig(
   const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
   const level = LEVELS.find(([blocks, bits]) => macroblocks <= blocks && bitrate <= bits)?.[2];
   if (!level) throw new Error(`H.264 output parameters exceed supported levels (${width}×${height}).`);
+  const mac = isTauri() && globalThis.navigator?.userAgent.includes("Macintosh");
+  const acceleration = mac
+    ? (["prefer-hardware", "no-preference", "prefer-software"] as const)
+    : (["no-preference", "prefer-software"] as const);
   for (const profile of ["6400", "4d00", "4200"]) {
-    for (const hardwareAcceleration of ["no-preference", "prefer-software"] as const) {
+    for (const hardwareAcceleration of acceleration) {
       signal?.throwIfAborted();
       const config: VideoEncodingConfig = {
-        codec: "avc", bitrate, latencyMode: "quality", hardwareAcceleration,
+        codec: "avc",
+        bitrate,
+        // WebKit's quality encoder can wait for more frames than the streaming queue holds.
+        latencyMode: mac ? "realtime" : "quality",
+        hardwareAcceleration,
         fullCodecString: `avc1.${profile}${level.toString(16).padStart(2, "0")}`,
       };
       try {
@@ -39,6 +48,6 @@ export async function resolveClipperEncoderConfig(
   }
   throw new Error(
     `This browser cannot encode H.264 at ${width}×${height} and ${bitrate} bps, including software encoding. `
-    + "Your project and prepared clips are preserved. Update WebView2 or choose another output setting and retry.",
+    + "Your project and prepared clips are preserved. Choose another output setting and retry.",
   );
 }

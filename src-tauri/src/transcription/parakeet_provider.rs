@@ -58,10 +58,14 @@ impl ParakeetProvider {
     }
 
     pub fn smoke_decode(&self, sample_rate: i32, samples: &[f32]) -> bool {
+        self.probe_text(sample_rate, samples).is_some()
+    }
+
+    pub fn probe_text(&self, sample_rate: i32, samples: &[f32]) -> Option<String> {
         let stream = self.recognizer.create_stream();
         stream.accept_waveform(sample_rate, samples);
         self.recognizer.decode(&stream);
-        stream.get_result().is_some()
+        stream.get_result().map(|result| result.text)
     }
 
     pub fn transcribe_wav(

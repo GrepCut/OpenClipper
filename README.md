@@ -97,7 +97,30 @@ The setup screen requires the vocals model for both local and cloud transcriptio
 
 Skip this entire section unless you want to contribute or run the app from this repo. Everyday use is the Windows installer at [grepcut.com/en/open-clipper](https://grepcut.com/en/open-clipper).
 
-### Prerequisites
+### macOS (Apple Silicon)
+
+Requires macOS 26 or newer, Xcode Command Line Tools, native arm64 Node.js 24 or newer, and current stable Rust installed with [rustup](https://rustup.rs/). Install the command-line tools with `xcode-select --install` if needed.
+
+```sh
+npm ci
+npm run setup:macos
+npm run tauri:dev
+```
+
+The setup script builds FFmpeg 8.1.3 from verified upstream source and prepares the pinned sherpa-onnx and ONNX Runtime libraries in `third_party/macos-arm64/`. Subsequent runs reuse the build. No system FFmpeg is required. FFmpeg source is available at the [upstream release archive](https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz) and its build flags are in [scripts/setup-macos.sh](scripts/setup-macos.sh).
+
+```sh
+npm run tauri:build
+npm run tauri:preview
+```
+
+The build creates `src-tauri/target/release/bundle/macos/Open Clipper.app`. It includes its native libraries, vision models, and MCP executable and can be opened from Finder. A local build uses an ad-hoc signature. The Settings update card is enabled in signed release builds. See [Release Automation](release_automation/README.md#macos-apple-silicon) for distribution.
+
+VideoToolbox accelerates supported H.264 and HEVC decoding and H.264 media recovery. Core ML can use the GPU, Neural Engine, and CPU for inference. Set `OPEN_CLIPPER_COREML=gpu` to test vision and vocals with CPU/GPU compute units or `OPEN_CLIPPER_COREML=cpu` to compare against CPU. Set `OPEN_CLIPPER_COREML_PROFILE=1` for Core ML compute-plan diagnostics. `OPEN_CLIPPER_VIDEOTOOLBOX=0` disables hardware decoding for comparison. The command-line tools under `third_party/macos-arm64/ffmpeg/bin` can be added to `PATH` when running native tests.
+
+Copy `.env.example` to `.env` if you need to configure accounts, publishing, or Studio. Local speech and vocals models are installed through Settings.
+
+### Windows prerequisites
 
 Windows is the primary development target today. These tools are required only to build and run from source.
 

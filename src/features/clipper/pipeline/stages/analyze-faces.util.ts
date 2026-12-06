@@ -168,7 +168,7 @@ export async function runAnalyzeFacesStage(
       benchmark.setMeta("activeSpeakerScoredSamples", speaker.samples.length);
       benchmark.setMeta("activeSpeakerDisabledReason", speaker.disabledReason ?? null);
     }
-    benchmark.setMeta("engine", "winml");
+    benchmark.setMeta("engine", summary.engine);
     benchmark.setMeta("faceDevice", summary.faceDevice);
     benchmark.setMeta("objectDevice", summary.objectDevice);
     benchmark.setMeta("poseDevice", summary.poseDevice);
@@ -183,6 +183,7 @@ export async function runAnalyzeFacesStage(
 
     if (!skipSubjectAnalysis) {
       session.pendingSubjectExtraction = {
+        engine: summary.engine,
         detections: summary.subjectSamples,
         trackerVersion: summary.trackerVersion,
         sceneCutTimestamps: summary.sceneCutTimestamps,

@@ -8,9 +8,9 @@ pub fn start_clipper_media_repair(
     app: AppHandle, webview: WebviewWindow, jobs: State<'_, NativeJobRegistry>,
     session_id: String, job_id: String, project_id: String, file_path: String,
 ) -> Result<(), String> {
-    #[cfg(not(windows))]
-    { let _ = (app, webview, jobs, session_id, job_id, project_id, file_path); Err("Media recovery requires Windows.".into()) }
-    #[cfg(windows)]
+    #[cfg(not(any(windows, target_os = "macos")))]
+    { let _ = (app, webview, jobs, session_id, job_id, project_id, file_path); Err("Media recovery is unavailable on this platform.".into()) }
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let directory = crate::clipper::data::clipper_project_data_dir(&app, &project_id)?;
         let cancelled = jobs.register(&session_id, &job_id)?;
@@ -42,7 +42,7 @@ pub fn start_clipper_media_repair(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[command]
 pub fn start_clipper_winml_analysis(
     session_id: String,
@@ -57,9 +57,15 @@ pub fn start_clipper_winml_analysis(
     webview: WebviewWindow,
     jobs: State<'_, NativeJobRegistry>,
 ) -> Result<(), String> {
-    let resource_dir = app_handle
-        .path()
-        .resource_dir()
+    let resource_dir = app_handle.path().resource_dir();
+    #[cfg(target_os = "macos")]
+    let resource_dir = resource_dir.or_else(|error| {
+        std::env::current_exe().ok()
+            .and_then(|executable| executable.parent().map(std::path::Path::to_path_buf))
+            .filter(|directory| directory.join("resources/models/clipper-vision/manifest.json").is_file())
+            .ok_or(error)
+    });
+    let resource_dir = resource_dir
         .map_err(|error| format!("Cannot resolve resource directory: {error}"))?;
     let registry = jobs.inner().clone();
     let cancelled = registry.register(&session_id, &job_id)?;
@@ -170,7 +176,7 @@ pub fn start_clipper_winml_analysis(
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[command]
 pub fn start_clipper_winml_analysis(
     _session_id: String,
@@ -184,7 +190,7 @@ pub fn start_clipper_winml_analysis(
     _webview: WebviewWindow,
     _jobs: State<'_, NativeJobRegistry>,
 ) -> Result<(), String> {
-    Err("WinML is unavailable on this platform.".into())
+    Err("Native vision is unavailable on this platform.".into())
 }
 
 #[command]

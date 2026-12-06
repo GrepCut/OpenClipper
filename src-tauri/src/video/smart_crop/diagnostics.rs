@@ -1,4 +1,9 @@
 use std::fmt;
+#[cfg(target_os = "macos")]
+pub fn start(file: &str, start: f64, end: f64, tracking: bool) {
+    log::info!("[analysis] start file={file} range={start:.2}-{end:.2}s tracking={tracking}");
+}
+#[cfg(not(target_os = "macos"))]
 pub fn start(_: &str, _: f64, _: f64, _: bool) {}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,8 +54,23 @@ pub fn resource_snapshot() -> String {
         .unwrap_or_else(|| "resource-counters-unavailable".into())
 }
 
+#[cfg(target_os = "macos")]
+pub fn append(stage: &str, message: &str) {
+    log::info!("[analysis:{stage}] {message}");
+}
+#[cfg(not(target_os = "macos"))]
 pub fn append(_: &str, _: &str) {}
+#[cfg(target_os = "macos")]
+pub fn append_critical(stage: &str, message: &str) {
+    log::warn!("[analysis:{stage}] {message}");
+}
+#[cfg(not(target_os = "macos"))]
 pub fn append_critical(_: &str, _: &str) {}
+#[cfg(target_os = "macos")]
+pub fn finish(message: &str) {
+    log::info!("[analysis] {message}");
+}
+#[cfg(not(target_os = "macos"))]
 pub fn finish(_: &str) {}
 
 #[cfg(windows)]

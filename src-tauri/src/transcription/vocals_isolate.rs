@@ -5,7 +5,7 @@ use crate::infra::model_cache::download_model_file_to_cache;
 use crate::infra::ort_runtime::ensure_ort_loaded;
 use crate::transcription::types::TranscriptionError;
 use ort::session::Session;
-use ort::value::Tensor;
+use ort::value::TensorRef;
 use realfft::num_complex::Complex;
 use realfft::RealFftPlanner;
 use std::{
@@ -40,6 +40,8 @@ const GEN_SIZE: usize = CHUNK_SIZE - 2 * TRIM;
 static DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
 static SESSION_CACHE: Mutex<Option<CachedSession>> = Mutex::new(None);
 static HANN_WINDOW: OnceLock<Vec<f32>> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static NATIVE_PACKAGE_FETCH: AtomicBool = AtomicBool::new(false);
 
 /// Drops the cached ORT session so ASR models can use GPU memory without contention.
 pub fn release_cached_session() {
@@ -50,7 +52,7 @@ pub fn release_cached_session() {
 
 struct CachedSession {
     onnx_path: PathBuf,
-    session: Session,
+    session: MdxSession,
     provider: String,
 }
 
@@ -120,7 +122,9 @@ pub fn model_status(app: &AppHandle) -> Result<VocalsIsolateModelStatus, String>
         installed: is_installed,
         path: is_installed.then(|| path.display().to_string()),
         provider: is_installed.then(|| {
-            if prefer_directml() {
+            if cfg!(target_os = "macos") && !force_cpu() {
+                "Core ML / CPU".to_owned()
+            } else if prefer_directml() {
                 "GPU (DirectML)".to_owned()
             } else {
                 "CPU".to_owned()
@@ -147,7 +151,57 @@ pub fn download_and_install_model(app: &AppHandle) -> Result<PathBuf, String> {
     if !installed(&path) {
         return Err("Vocals model is missing required files after download".to_string());
     }
+    #[cfg(target_os = "macos")]
+    download_native_package(app, &path);
     Ok(path)
+}
+
+/// The native Core ML copy of the model. Local storage mirrors the CDN layout:
+/// `models/uvr-mdx-net-voc-ft/` holds the ONNX model and
+/// `models/macos/uvr-mdx-net-voc-ft/` the macOS-only package.
+#[cfg(target_os = "macos")]
+fn native_package(model_dir: &Path) -> Option<PathBuf> {
+    let package = model_dir
+        .parent()?
+        .join("macos")
+        .join(model_dir.file_name()?)
+        .join(ONNX_FILE)
+        .with_extension("mlpackage");
+    Some(package)
+}
+
+/// `Manifest.json` is fetched last, so it marks a fully downloaded package.
+#[cfg(target_os = "macos")]
+fn package_complete(package: &Path) -> bool {
+    package.join("Manifest.json").is_file()
+}
+
+/// Best effort: fetches the Core ML package files listed in the CDN manifest.
+/// Without them (offline, or not yet published) isolation runs on ONNX Runtime.
+#[cfg(target_os = "macos")]
+fn download_native_package(app: &AppHandle, model_dir: &Path) {
+    let Some(models_root) = model_dir.parent() else {
+        return;
+    };
+    let prefix = format!("models/macos/{MODEL_DIR_NAME}/");
+    let mut files = match crate::infra::model_cache::manifest_paths_under(&prefix) {
+        Ok(files) => files,
+        Err(error) => {
+            log::info!("Vocals Core ML package not fetched: {error}");
+            return;
+        }
+    };
+    files.sort_by_key(|path| path.ends_with("/Manifest.json"));
+    for remote in files {
+        let Some(relative) = remote.strip_prefix("models/") else {
+            continue;
+        };
+        let local = models_root.join(relative);
+        if let Err(error) = download_model_file_to_cache(app, &local, &format!("/{remote}")) {
+            log::warn!("Vocals Core ML package download failed for {remote}: {error}");
+            return;
+        }
+    }
 }
 
 pub fn delete_model(app: &AppHandle) -> Result<(), String> {
@@ -411,44 +465,129 @@ fn stereo_to_mono(left: &[f32], right: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-fn build_session(onnx_path: &Path) -> Result<(Session, String), String> {
-    let want_dml = prefer_directml();
-
+fn build_session(
+    onnx_path: &Path,
+    provider: Option<ort::ep::ExecutionProviderDispatch>,
+) -> Result<Session, String> {
+    let error = |error: ort::Error| format!("MDX ONNX session: {error}");
     let builder = Session::builder()
-        .map_err(|error| format!("ORT session builder: {error}"))?
+        .map_err(error)?
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
-        .map_err(|error| format!("ORT optimization: {error}"))?;
-
-    let mut provider_label = "cpu".to_owned();
-    #[cfg(windows)]
-    let mut builder = if want_dml {
-        let providers = [ort::ep::DirectML::default().build()];
-        match builder.with_execution_providers(providers) {
-            Ok(configured) => {
-                provider_label = "directml".to_owned();
-                configured
-            }
-            Err(error) => {
-                log::warn!("Vocals DirectML unavailable, falling back to CPU: {error}");
-                Session::builder()
-                    .map_err(|error| format!("ORT session builder: {error}"))?
-                    .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
-                    .map_err(|error| format!("ORT optimization: {error}"))?
-            }
-        }
+        .map_err(|e| e.to_string())?;
+    let mut builder = if let Some(provider) = provider {
+        builder.with_execution_providers([provider]).map_err(|e| e.to_string())?
     } else {
         builder
     };
-    #[cfg(not(windows))]
-    let mut builder = {
-        let _ = want_dml;
-        builder
-    };
+    builder.commit_from_file(onnx_path).map_err(error)
+}
 
-    let session = builder
-        .commit_from_file(onnx_path)
-        .map_err(|error| format!("Failed to load MDX ONNX: {error}"))?;
-    Ok((session, provider_label))
+/// ONNX Runtime, or on macOS a native Core ML copy of the model (fp16 ML Program,
+/// see scripts/models/make-coreml-native-models.py) when one sits next to the ONNX file.
+enum MdxSession {
+    Ort(Session),
+    #[cfg(target_os = "macos")]
+    CoreMl(crate::infra::coreml::CoreMlModel),
+}
+
+impl MdxSession {
+    fn run(&mut self, input: &[f32]) -> Result<Vec<f32>, String> {
+        match self {
+            Self::Ort(session) => run_mdx(session, input),
+            #[cfg(target_os = "macos")]
+            Self::CoreMl(model) => {
+                let mut outputs = Vec::new();
+                let shape = [1, DIM_C as i64, DIM_F as i64, DIM_T as i64];
+                model.evaluate_into(&shape, input, &mut outputs)?;
+                outputs.pop().ok_or_else(|| "MDX Core ML output missing".to_string())
+            }
+        }
+    }
+}
+
+/// The Neural Engine runs the fp16 MDX model ~3x faster than the GPU and ~5x faster
+/// than ORT's Core ML provider; its output stays within ~45 dB of the fp32 CPU run.
+#[cfg(target_os = "macos")]
+fn native_session(onnx_path: &Path, sample: &[f32]) -> Option<MdxSession> {
+    let package = native_package(onnx_path.parent()?)?;
+    if force_cpu() || !crate::infra::coreml::enabled() || !package_complete(&package) {
+        return None;
+    }
+    let units = objc2_core_ml::MLComputeUnits::All;
+    let mut session = crate::infra::coreml::CoreMlModel::open(&package, "input", &["output"], units)
+        .map(MdxSession::CoreMl)
+        .map_err(|error| log::warn!("Vocals native Core ML unavailable: {error}"))
+        .ok()?;
+    match session.run(sample) {
+        Ok(output) if output.len() == sample.len() && output.iter().all(|v| v.is_finite()) => {
+            Some(session)
+        }
+        Ok(_) => {
+            log::warn!("Vocals native Core ML returned an invalid output, using ORT");
+            None
+        }
+        Err(error) => {
+            log::warn!("Vocals native Core ML failed, using ORT: {error}");
+            None
+        }
+    }
+}
+
+fn run_mdx(session: &mut Session, input: &[f32]) -> Result<Vec<f32>, String> {
+    let tensor = TensorRef::from_array_view(([1usize, DIM_C, DIM_F, DIM_T], input))
+        .map_err(|error| format!("ORT input tensor: {error}"))?;
+    let outputs = session.run(ort::inputs!["input" => tensor])
+        .map_err(|error| format!("MDX inference: {error}"))?;
+    let (_, data) = outputs[0].try_extract_tensor::<f32>()
+        .map_err(|error| format!("MDX output extract: {error}"))?;
+    Ok(data.to_vec())
+}
+
+fn select_session(onnx_path: &Path, sample: &[f32]) -> Result<(MdxSession, String), String> {
+    #[cfg(target_os = "macos")]
+    if let Some(session) = native_session(onnx_path, sample) {
+        return Ok((session, "coreml-native".into()));
+    }
+    select_ort_session(onnx_path, sample).map(|(session, provider)| (MdxSession::Ort(session), provider))
+}
+
+fn select_ort_session(onnx_path: &Path, sample: &[f32]) -> Result<(Session, String), String> {
+    #[cfg(windows)]
+    if prefer_directml() {
+        let provider = ort::ep::DirectML::default().build().error_on_failure();
+        match build_session(onnx_path, Some(provider)) {
+            Ok(session) => return Ok((session, "directml".into())),
+            Err(error) => log::warn!("Vocals DirectML unavailable: {error}"),
+        }
+    }
+
+    let mut cpu = build_session(onnx_path, None)?;
+    #[cfg(target_os = "macos")]
+    if let Some(provider) = (!force_cpu()).then(|| crate::infra::ort_runtime::macos_coreml(onnx_path)).flatten() {
+        let probe = || -> Result<Option<Session>, String> {
+            let mut accelerated = build_session(onnx_path, Some(provider))?;
+            run_mdx(&mut accelerated, sample)?;
+            let started = std::time::Instant::now();
+            let actual = run_mdx(&mut accelerated, sample)?;
+            let accelerated_time = started.elapsed();
+            let started = std::time::Instant::now();
+            let expected = run_mdx(&mut cpu, sample)?;
+            let cpu_time = started.elapsed();
+            log::info!("Vocals probe: Core ML={accelerated_time:?}, CPU={cpu_time:?}");
+            let consistent = actual.len() == expected.len() && actual.iter().zip(expected).all(|(a, b)| {
+                a.is_finite() && b.is_finite() && (a - b).abs() <= 0.01 + b.abs() * 0.05
+            });
+            Ok((consistent && accelerated_time < cpu_time).then_some(accelerated))
+        };
+        match probe() {
+            Ok(Some(session)) => return Ok((session, "coreml".into())),
+            Ok(None) => {}
+            Err(error) => log::warn!("Vocals Core ML unavailable: {error}"),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = sample;
+    Ok((cpu, "cpu".into()))
 }
 
 fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), String> {
@@ -460,6 +599,7 @@ fn check_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), String> {
 
 fn get_or_create_session(
     onnx_path: &Path,
+    sample: &[f32],
 ) -> Result<(std::sync::MutexGuard<'static, Option<CachedSession>>, String, bool), String> {
     let mut cache = loop {
         match SESSION_CACHE.try_lock() {
@@ -477,7 +617,8 @@ fn get_or_create_session(
         None => true,
     };
     if needs_rebuild {
-        let (session, provider) = build_session(onnx_path)?;
+        let (session, provider) = select_session(onnx_path, sample)?;
+        log::info!("Vocals isolation runtime: {provider}");
         *cache = Some(CachedSession {
             onnx_path: onnx_path.to_path_buf(),
             session,
@@ -530,6 +671,20 @@ pub fn isolate_vocals_to_wav(
                 .into(),
         );
     }
+    // Installs that predate the Core ML package fetch it in the background; this
+    // job runs on ONNX Runtime and later ones pick the package up.
+    #[cfg(target_os = "macos")]
+    if crate::infra::coreml::enabled()
+        && !force_cpu()
+        && native_package(&model_path).is_some_and(|package| !package_complete(&package))
+        && !NATIVE_PACKAGE_FETCH.swap(true, Ordering::AcqRel)
+    {
+        let (app, model_path) = (app.clone(), model_path.clone());
+        std::thread::spawn(move || {
+            download_native_package(&app, &model_path);
+            NATIVE_PACKAGE_FETCH.store(false, Ordering::Release);
+        });
+    }
     isolate_vocals_at_model(
         &model_path,
         input_wav,
@@ -572,12 +727,6 @@ fn isolate_vocals_at_model(
     let left_n: Vec<f32> = left.iter().map(|s| s / peak).collect();
     let right_n: Vec<f32> = right.iter().map(|s| s / peak).collect();
 
-    let (mut cache, active_provider, _session_rebuilt) = get_or_create_session(&onnx_path)?;
-    let session = &mut cache
-        .as_mut()
-        .ok_or_else(|| "ORT session is missing".to_string())?
-        .session;
-
     let n_sample = total_len;
     let pad = GEN_SIZE - (n_sample % GEN_SIZE);
     let mut mix_l = vec![0.0f32; TRIM + n_sample + pad + TRIM];
@@ -589,57 +738,115 @@ fn isolate_vocals_at_model(
     let mut out_r = vec![0.0f32; n_sample + pad];
 
     let chunk_count = ((n_sample + pad) / GEN_SIZE).max(1);
-    let mut planner = RealFftPlanner::<f32>::new();
-    let mut chunk_index = 0usize;
-    let mut i = 0usize;
-    while i < n_sample + pad {
-        check_cancelled(cancelled)?;
+    let starts: Vec<usize> = (0..n_sample + pad)
+        .step_by(GEN_SIZE)
+        .take_while(|&i| i + CHUNK_SIZE <= mix_l.len())
+        .collect();
+    let mut active_provider = "cpu".to_owned();
+    let mut infer_time = Duration::ZERO;
 
-        let end = i + CHUNK_SIZE;
-        if end > mix_l.len() {
-            break;
-        }
-        let chunk_l = &mix_l[i..end];
-        let chunk_r = &mix_r[i..end];
+    // Chunks are independent: STFT of the next chunk and iSTFT of the previous
+    // one run on helper threads while the accelerator works on the current one.
+    // Output is identical to the sequential loop.
+    let (stft_time, istft_time) = std::thread::scope(|scope| -> Result<_, String> {
+        let (spec_tx, spec_rx) = std::sync::mpsc::sync_channel::<(usize, Vec<f32>)>(2);
+        let (pred_tx, pred_rx) = std::sync::mpsc::sync_channel::<(usize, Vec<f32>)>(2);
+        let (mix_l, mix_r, starts) = (&mix_l, &mix_r, &starts);
 
-        let mut left_spec = vec![0.0f32; DIM_F * DIM_T * 2];
-        let mut right_spec = vec![0.0f32; DIM_F * DIM_T * 2];
-        stft_channel(chunk_l, &mut planner, &mut left_spec)?;
-        stft_channel(chunk_r, &mut planner, &mut right_spec)?;
-        let spek = pack_stereo_spectrogram(&left_spec, &right_spec);
+        let producer = scope.spawn(move || -> Result<Duration, String> {
+            let mut planner = RealFftPlanner::<f32>::new();
+            let mut elapsed = Duration::ZERO;
+            for &i in starts {
+                check_cancelled(cancelled)?;
+                let started = std::time::Instant::now();
+                let end = i + CHUNK_SIZE;
+                let mut left_spec = vec![0.0f32; DIM_F * DIM_T * 2];
+                let mut right_spec = vec![0.0f32; DIM_F * DIM_T * 2];
+                stft_channel(&mix_l[i..end], &mut planner, &mut left_spec)?;
+                stft_channel(&mix_r[i..end], &mut planner, &mut right_spec)?;
+                let spek = pack_stereo_spectrogram(&left_spec, &right_spec);
+                elapsed += started.elapsed();
+                if spec_tx.send((i, spek)).is_err() {
+                    break;
+                }
+            }
+            Ok(elapsed)
+        });
 
-        let input_tensor = Tensor::from_array(([1usize, DIM_C, DIM_F, DIM_T], spek))
-            .map_err(|error| format!("ORT input tensor: {error}"))?;
-        let outputs = session
-            .run(ort::inputs!["input" => input_tensor])
-            .map_err(|error| format!("MDX inference: {error}"))?;
-        let (_shape, data) = outputs[0]
-            .try_extract_tensor::<f32>()
-            .map_err(|error| format!("MDX output extract: {error}"))?;
+        let (out_l, out_r) = (&mut out_l, &mut out_r);
+        let consumer = scope.spawn(move || -> Result<Duration, String> {
+            let mut planner = RealFftPlanner::<f32>::new();
+            let mut elapsed = Duration::ZERO;
+            for (dst, data) in pred_rx {
+                let started = std::time::Instant::now();
+                let (wav_l, wav_r) = unpack_and_istft(&data, &mut planner)?;
+                // Drop STFT edge trim; keep GEN_SIZE samples.
+                if dst + GEN_SIZE <= out_l.len() {
+                    out_l[dst..dst + GEN_SIZE].copy_from_slice(&wav_l[TRIM..TRIM + GEN_SIZE]);
+                    out_r[dst..dst + GEN_SIZE].copy_from_slice(&wav_r[TRIM..TRIM + GEN_SIZE]);
+                }
+                elapsed += started.elapsed();
+            }
+            Ok(elapsed)
+        });
 
-        let (wav_l, wav_r) = unpack_and_istft(data, &mut planner)?;
-        // Drop STFT edge trim; keep GEN_SIZE samples.
-        let keep = &wav_l[TRIM..TRIM + GEN_SIZE];
-        let keep_r = &wav_r[TRIM..TRIM + GEN_SIZE];
-        let dst = i;
-        if dst + GEN_SIZE <= out_l.len() {
-            out_l[dst..dst + GEN_SIZE].copy_from_slice(keep);
-            out_r[dst..dst + GEN_SIZE].copy_from_slice(keep_r);
-        }
-
-        chunk_index += 1;
-        if let Some(callback) = on_progress.as_deref_mut() {
-            let chunk_ratio = chunk_index as f64 / chunk_count as f64;
-            // Reserve the final percent for post-processing (resample + WAV write).
-            let display_ratio = (chunk_ratio * 0.99).min(0.99);
-            callback(display_ratio)?;
-        }
-        i += GEN_SIZE;
-    }
-
-    // Release the session cache lock before post-processing so other jobs
-    // cannot deadlock waiting for the same mutex.
-    drop(cache);
+        let inference = (|| -> Result<(), String> {
+            let mut cache = None;
+            for (chunk_index, (i, spek)) in spec_rx.iter().enumerate() {
+                check_cancelled(cancelled)?;
+                if cache.is_none() {
+                    let (loaded, provider, _) = get_or_create_session(&onnx_path, &spek)?;
+                    cache = Some(loaded);
+                    active_provider = provider;
+                }
+                let cached = cache
+                    .as_mut()
+                    .and_then(|guard| guard.as_mut())
+                    .ok_or_else(|| "ORT session is missing".to_string())?;
+                let started = std::time::Instant::now();
+                let data = match cached.session.run(&spek) {
+                    Ok(data) => data,
+                    // A Core ML failure mid-job falls back to ORT instead of failing the job.
+                    #[cfg(target_os = "macos")]
+                    Err(error) if matches!(cached.session, MdxSession::CoreMl(_)) => {
+                        log::warn!("Vocals native Core ML failed, switching to ORT: {error}");
+                        let (session, provider) = select_ort_session(&cached.onnx_path, &spek)?;
+                        cached.session = MdxSession::Ort(session);
+                        cached.provider = provider.clone();
+                        active_provider = provider;
+                        cached.session.run(&spek)?
+                    }
+                    Err(error) => return Err(error),
+                };
+                infer_time += started.elapsed();
+                if pred_tx.send((i, data)).is_err() {
+                    break;
+                }
+                if let Some(callback) = on_progress.as_deref_mut() {
+                    let chunk_ratio = (chunk_index + 1) as f64 / chunk_count as f64;
+                    // Reserve the final percent for post-processing (resample + WAV write).
+                    let display_ratio = (chunk_ratio * 0.99).min(0.99);
+                    callback(display_ratio)?;
+                }
+            }
+            // Dropping the guard releases the session cache lock before
+            // post-processing so other jobs cannot deadlock on the same mutex.
+            Ok(())
+        })();
+        // Closing both channels stops the helpers early on error or cancel.
+        drop(spec_rx);
+        drop(pred_tx);
+        let join = |result: std::thread::Result<Result<Duration, String>>| {
+            result.unwrap_or_else(|_| Err("Vocals worker thread panicked".to_string()))
+        };
+        let (stft, istft) = (join(producer.join()), join(consumer.join()));
+        inference?;
+        Ok((stft?, istft?))
+    })?;
+    log::info!(
+        "Vocals isolation: {} chunks, STFT={stft_time:?} inference={infer_time:?} iSTFT={istft_time:?} ({active_provider})",
+        starts.len()
+    );
 
     out_l.truncate(n_sample);
     out_r.truncate(n_sample);

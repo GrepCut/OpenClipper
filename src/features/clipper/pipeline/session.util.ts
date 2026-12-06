@@ -27,6 +27,7 @@ import type { FaceActionBenchmark } from "../shared/face-action-benchmark.util";
  * subject detections atomically alongside face samples.
  */
 export interface PendingSubjectExtraction {
+  engine?: "winml" | "coreml";
   detections: SubjectDetectionSample[];
   trackerVersion?: "bytetrack-v1" | "bytetrack-v2";
   sceneCutTimestamps: number[];

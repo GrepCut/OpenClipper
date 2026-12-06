@@ -1,0 +1,14 @@
+{
+  "build": {
+    "beforeBundleCommand": "node scripts/stage-windows-runtime-dlls.mjs"
+  },
+  "bundle": {
+    "createUpdaterArtifacts": true,
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "resources/win-runtime/*.dll": ""
+    }
+  }
+}

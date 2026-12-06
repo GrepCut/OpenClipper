@@ -40,6 +40,10 @@ pub const WHISPER_CHUNK_OVERLAP_SECONDS: f64 = 3.0;
 const BOUNDARY_DEDUPE_SECONDS: f64 = 0.40;
 /// Overlap merge: treat same normalized text within this window as one word.
 const OVERLAP_DEDUPE_SECONDS: f64 = 0.75;
+/// The native engine decodes Whisper's own 30 s window: its encoder always sees 30 s,
+/// so shorter chunks only multiply the work (and read worse than full windows).
+const NATIVE_CHUNK_SECONDS: f64 = 30.0;
+const NATIVE_PROVIDER: &str = "coreml";
 /// Mel bins for Whisper turbo / large-v3 (sherpa also reads this from the ONNX graph).
 const WHISPER_FEATURE_DIM: i32 = 128;
 /// Multilingual Whisper tail padding (samples after the last speech frame).
@@ -68,7 +72,7 @@ pub fn model_status(app: &AppHandle) -> Result<WhisperModelStatus, String> {
         installed: is_installed,
         loaded: false,
         path: is_installed.then(|| path.display().to_string()),
-        provider: is_installed.then(|| "GPU (DirectML)".to_owned()),
+        provider: is_installed.then(|| if cfg!(windows) { "GPU (DirectML)".to_owned() } else if cfg!(target_os = "macos") { "Core ML / CPU".to_owned() } else { "CPU".to_owned() }),
     })
 }
 
@@ -90,7 +94,20 @@ pub fn download_and_install_model(app: &AppHandle) -> Result<PathBuf, String> {
     if !installed(&path) {
         return Err("Whisper model is missing required files after download".to_string());
     }
+    #[cfg(target_os = "macos")]
+    crate::infra::model_cache::download_macos_package(app, &path, super::whisper_coreml::MARKER_FILE);
     Ok(path)
+}
+
+/// Installs from before the native package was published fetch it on first use.
+#[cfg(target_os = "macos")]
+fn fetch_native_package_in_background(app: &AppHandle, model_dir: &Path) {
+    use super::whisper_coreml::{package_complete, package_dir, MARKER_FILE};
+    static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let missing = package_dir(model_dir).is_some_and(|dir| !package_complete(&dir));
+    if installed(model_dir) && crate::infra::coreml::enabled() && missing {
+        crate::infra::model_cache::fetch_macos_package_in_background(app, model_dir, MARKER_FILE, &FETCHING);
+    }
 }
 
 pub fn delete_model(app: &AppHandle) -> Result<(), String> {
@@ -123,6 +140,8 @@ pub fn transcribe(
             return Err(e);
         }
     };
+    #[cfg(target_os = "macos")]
+    fetch_native_package_in_background(app, &model_dir);
     transcribe_model_dir_with_progress::<fn(LocalTranscriptionProgress) -> Result<(), String>>(
         &model_dir,
         audio_path,
@@ -143,6 +162,8 @@ where
     F: FnMut(LocalTranscriptionProgress) -> Result<(), String>,
 {
     let model_dir = model_dir(app)?;
+    #[cfg(target_os = "macos")]
+    fetch_native_package_in_background(app, &model_dir);
     transcribe_model_dir_with_progress(&model_dir, audio_path, language, cancelled, on_progress)
 }
 
@@ -245,44 +266,43 @@ where
         config
     };
 
-    let create_recognizer = |provider: &str, language: Option<&str>| -> Result<(OfflineRecognizer, &'static str), String> {
-        let preferred = if provider == "cpu" { "cpu" } else { "directml" };
-
-        let _create_start = Instant::now();
-        if preferred == "directml" {
-            let recognizer_result = std::panic::catch_unwind(|| {
-                let config = build_config("directml", language);
-                OfflineRecognizer::create(&config)
-            });
-            match recognizer_result {
-                Ok(Some(rec)) => {
-                    return Ok((rec, "directml"));
-                }
-                Ok(None) => {}
-                Err(_) => {}
+    let create_recognizer = |provider: &'static str, language: Option<&str>| -> Result<(OfflineRecognizer, &'static str), String> {
+        let create = |name| {
+            std::panic::catch_unwind(|| OfflineRecognizer::create(&build_config(name, language)))
+                .ok()
+                .flatten()
+        };
+        if provider != "cpu" {
+            if let Some(recognizer) = create(provider) {
+                return Ok((recognizer, provider));
             }
+            log::warn!("Whisper {provider} initialization failed, using CPU");
         }
-
-        let _cpu_start = Instant::now();
-        let cpu_res = std::panic::catch_unwind(|| {
-            let config = build_config("cpu", language);
-            OfflineRecognizer::create(&config)
-        });
-        match cpu_res {
-            Ok(Some(rec)) => Ok((rec, "cpu")),
-            _ => {
-                Err("Failed to create sherpa-onnx Whisper engine (both DirectML and CPU fallback).".to_string())
-            }
-        }
+        create("cpu")
+            .map(|recognizer| (recognizer, "cpu"))
+            .ok_or_else(|| "Failed to create sherpa-onnx Whisper engine.".to_owned())
     };
 
-    let (mut recognizer, mut active_provider) = create_recognizer("directml", target_language)?;
+    // sherpa-onnx's Core ML provider runs Whisper's int8 encoder ~30x slower than
+    // the CPU (it splits into hundreds of partitions): macOS uses the native package,
+    // or the CPU.
+    let mut native = open_native(model_dir, Path::new(&tokens_path), sample_rate);
+    let mut sherpa = None;
+    let mut active_provider = NATIVE_PROVIDER;
+    if native.is_none() {
+        let requested_provider = if cfg!(windows) { "directml" } else { "cpu" };
+        let (recognizer, provider) = create_recognizer(requested_provider, target_language)?;
+        sherpa = Some(recognizer);
+        active_provider = provider;
+    }
+    log::info!("Whisper runtime: {active_provider}");
+    let chunk_seconds = if native.is_some() { NATIVE_CHUNK_SECONDS } else { WHISPER_CHUNK_SECONDS };
     let mut locked_language: Option<String> = target_language.map(|s| s.to_string());
     let mut language_candidates: Vec<(String, usize)> = Vec::new();
 
     let _decode_start = Instant::now();
     let total_audio_sec = (duration_ms as f64 / 1000.0).max(0.1);
-    let chunks = whisper_chunks(sample_count, sample_rate);
+    let chunks = whisper_chunks(sample_count, sample_rate, chunk_seconds);
     let chunk_count = chunks.len();
     let mut words = Vec::new();
 
@@ -292,22 +312,35 @@ where
         }
 
         let samples = &wave.samples()[chunk.start_sample..chunk.end_sample];
-        let decode_result = std::panic::catch_unwind(|| {
-            let stream = recognizer.create_stream();
-            stream.accept_waveform(sample_rate, samples);
-            recognizer.decode(&stream);
-            stream.get_result()
-        });
-
-        let result = match decode_result {
-            Ok(Some(result)) => result,
-            Ok(None) => {
-                let err = format!("Whisper model returned no result for chunk {}/{}", chunk_index + 1, chunk_count);
-                return Err(err);
-            }
-            Err(panic_err) => {
-                let panic_msg = format!("Panic during Whisper decode for chunk {}/{}: {:?}", chunk_index + 1, chunk_count, panic_err);
-                return Err(panic_msg);
+        let native_result = native.as_mut().map(|engine| engine.decode(samples, locked_language.as_deref()));
+        let result = match native_result {
+            Some(Ok(result)) => result,
+            native_result => {
+                if let Some(Err(error)) = native_result {
+                    log::warn!("Whisper Core ML failed, using CPU: {error}");
+                    native = None;
+                    let (recognizer, provider) = create_recognizer("cpu", locked_language.as_deref())?;
+                    sherpa = Some(recognizer);
+                    active_provider = provider;
+                }
+                let recognizer = sherpa.as_ref().ok_or("Whisper engine is not loaded")?;
+                let decode_result = std::panic::catch_unwind(|| {
+                    let stream = recognizer.create_stream();
+                    stream.accept_waveform(sample_rate, samples);
+                    recognizer.decode(&stream);
+                    stream.get_result()
+                });
+                match decode_result {
+                    Ok(Some(result)) => result,
+                    Ok(None) => {
+                        let err = format!("Whisper model returned no result for chunk {}/{}", chunk_index + 1, chunk_count);
+                        return Err(err);
+                    }
+                    Err(panic_err) => {
+                        let panic_msg = format!("Panic during Whisper decode for chunk {}/{}: {:?}", chunk_index + 1, chunk_count, panic_err);
+                        return Err(panic_msg);
+                    }
+                }
             }
         };
 
@@ -334,11 +367,12 @@ where
                 };
                 if let Some((best_lang, _best_weight)) = best {
                     locked_language = Some(best_lang.clone());
-                    if chunk_index + 1 < chunk_count {
+                    // The native engine takes the language per chunk; sherpa is rebuilt.
+                    if chunk_index + 1 < chunk_count && sherpa.is_some() {
                         if let Ok((rec, provider)) =
                             create_recognizer(active_provider, Some(best_lang.as_str()))
                         {
-                            recognizer = rec;
+                            sherpa = Some(rec);
                             active_provider = provider;
                         }
                     }
@@ -392,6 +426,40 @@ where
         words,
         segments,
     })
+}
+
+#[cfg(target_os = "macos")]
+type NativeWhisper = super::whisper_coreml::WhisperCoreMl;
+
+/// No native engine off macOS.
+#[cfg(not(target_os = "macos"))]
+enum NativeWhisper {}
+
+#[cfg(not(target_os = "macos"))]
+impl NativeWhisper {
+    fn decode(&mut self, _: &[f32], _: Option<&str>) -> Result<OfflineRecognizerResult, String> {
+        match *self {}
+    }
+}
+
+/// The native Core ML package, when downloaded, opted in and the audio is 16 kHz.
+fn open_native(model_dir: &Path, tokens: &Path, sample_rate: i32) -> Option<NativeWhisper> {
+    #[cfg(target_os = "macos")]
+    {
+        use super::whisper_coreml::{package_complete, package_dir, WhisperCoreMl};
+        let package = package_dir(model_dir).filter(|dir| package_complete(dir))?;
+        if sample_rate != 16_000 || !crate::infra::coreml::enabled() {
+            return None;
+        }
+        return WhisperCoreMl::open(&package, tokens)
+            .map_err(|error| log::warn!("Whisper Core ML unavailable, using CPU: {error}"))
+            .ok();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (model_dir, tokens, sample_rate);
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -758,8 +826,8 @@ fn detect_language_from_tokens(tokens: &[String]) -> Option<String> {
     None
 }
 
-fn whisper_chunks(sample_count: usize, sample_rate: i32) -> Vec<WhisperChunk> {
-    let window_samples = (WHISPER_CHUNK_SECONDS * sample_rate as f64).round() as usize;
+fn whisper_chunks(sample_count: usize, sample_rate: i32, chunk_seconds: f64) -> Vec<WhisperChunk> {
+    let window_samples = (chunk_seconds * sample_rate as f64).round() as usize;
     let overlap_samples = (WHISPER_CHUNK_OVERLAP_SECONDS * sample_rate as f64).round() as usize;
     let stride_samples = window_samples.saturating_sub(overlap_samples);
     if sample_count == 0 || window_samples == 0 || stride_samples == 0 {
@@ -866,7 +934,7 @@ mod tests {
     #[test]
     fn chunks_cover_the_complete_audio_with_overlap() {
         // 15s window, 3s overlap → 12s stride.
-        let chunks = whisper_chunks(61 * 16_000, 16_000);
+        let chunks = whisper_chunks(61 * 16_000, 16_000, WHISPER_CHUNK_SECONDS);
         assert_eq!(chunks.len(), 5);
         assert_eq!((chunks[0].start_sample, chunks[0].end_sample), (0, 240_000));
         assert_eq!((chunks[1].start_sample, chunks[1].end_sample), (192_000, 432_000));

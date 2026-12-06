@@ -30,12 +30,18 @@
     "models:promote": "python models_automation\\models_manager.py promote",
     "models:rollback": "python models_automation\\models_manager.py rollback",
     "models:status": "python models_automation\\models_manager.py status",
+    "models:prepare:macos": "python3 models_automation/models_manager.py prepare-macos",
     "release:prepare": "python release_automation\\release_manager.py prepare",
     "release:verify-build": "python release_automation\\release_manager.py verify-build",
     "release:promote": "python release_automation\\release_manager.py promote --base-url https://updates.openclipper.grepcut.com --notes \"Open Clipper desktop release\"",
     "release:desktop": "npm run release:prepare && npm run tauri:build && npm run release:verify-build",
     "release:msix": "node scripts/release-msix.mjs",
-    "release:clean-install": "powershell -ExecutionPolicy Bypass -File release_automation\\clean-install.ps1"
+    "release:clean-install": "powershell -ExecutionPolicy Bypass -File release_automation\\clean-install.ps1",
+    "setup:macos": "bash scripts/setup-macos.sh",
+    "tauri:build:release": "node scripts/run-tauri.mjs build --signed-release",
+    "mac:debug": "bash scripts/mac-debug.sh",
+    "mac:debug:build": "bash scripts/mac-debug.sh build",
+    "mac:logs": "node scripts/mac-log-summary.mjs"
   },
   "dependencies": {
     "@chakra-ui/react": "^3.24.2",

@@ -103,15 +103,31 @@ fn pack_yolox_rgb(
     origin_y: usize,
     output: &mut [f32],
 ) {
+    const PAD: f32 = 114.0;
     let plane = YOLOX_INPUT_SIZE * YOLOX_INPUT_SIZE;
-    for y in 0..height {
-        for x in 0..width {
-            let source = ((origin_y + y) * stride_pixels + origin_x + x) * 3;
-            let destination = y * YOLOX_INPUT_SIZE + x;
-            output[destination] = rgb[source + 2] as f32;
-            output[plane + destination] = rgb[source + 1] as f32;
-            output[plane * 2 + destination] = rgb[source] as f32;
+    let (blue, rest) = output[..plane * 3].split_at_mut(plane);
+    let (green, red) = rest.split_at_mut(plane);
+    for y in 0..YOLOX_INPUT_SIZE {
+        let row = y * YOLOX_INPUT_SIZE..(y + 1) * YOLOX_INPUT_SIZE;
+        let (blue, green, red) = (&mut blue[row.clone()], &mut green[row.clone()], &mut red[row]);
+        // Only the letterbox padding gets the fill value; content pixels are written once.
+        let filled = if y < height { width } else { 0 };
+        if filled > 0 {
+            let source_start = ((origin_y + y) * stride_pixels + origin_x) * 3;
+            let pixels = rgb[source_start..source_start + width * 3].chunks_exact(3);
+            for (((pixel, b), g), r) in pixels
+                .zip(blue.iter_mut())
+                .zip(green.iter_mut())
+                .zip(red.iter_mut())
+            {
+                *b = f32::from(pixel[2]);
+                *g = f32::from(pixel[1]);
+                *r = f32::from(pixel[0]);
+            }
         }
+        blue[filled..].fill(PAD);
+        green[filled..].fill(PAD);
+        red[filled..].fill(PAD);
     }
 }
 
@@ -131,7 +147,6 @@ fn prepare_yolox_into(
         .clamp(1.0, size as f32) as u32;
     let plane = YOLOX_INPUT_SIZE * YOLOX_INPUT_SIZE;
     debug_assert_eq!(output.len(), plane * 3);
-    output.fill(114.0);
 
     if region.is_none() {
         let resized = resize_rgb_u8(&frame.rgb, source_width, source_height, width, height);
@@ -284,7 +299,8 @@ fn prepare_yolox_batch_into<'a>(
         ));
     }
     let input = &mut input[..required];
-    input.fill(114.0);
+    // Each packed frame fills its own letterbox; only the unused batch slots need it here.
+    input[batch.len() * frame_elements..].fill(114.0);
     letterboxes.clear();
     for (index, item) in batch.iter().enumerate() {
         let letterbox = prepare_yolox_into(
@@ -774,6 +790,37 @@ mod tile_tests {
         assert_eq!(prepared[0], 9.0);
         assert_eq!(prepared[padding_index], 114.0);
         assert_eq!(input.as_ptr(), original_ptr);
+    }
+
+    #[test]
+    fn yolox_row_packing_matches_per_pixel_reference() {
+        let frame = patterned_frame(700, 500, 3);
+        let (width, height, origin_x, origin_y) = (600, 420, 37, 29);
+        let plane = YOLOX_INPUT_SIZE * YOLOX_INPUT_SIZE;
+        let mut expected = vec![114.0; plane * 3];
+        for y in 0..height {
+            for x in 0..width {
+                let source = ((origin_y + y) * frame.width as usize + origin_x + x) * 3;
+                let destination = y * YOLOX_INPUT_SIZE + x;
+                expected[destination] = frame.rgb[source + 2] as f32;
+                expected[plane + destination] = frame.rgb[source + 1] as f32;
+                expected[plane * 2 + destination] = frame.rgb[source] as f32;
+            }
+        }
+        let mut actual = vec![f32::NAN; plane * 3];
+        pack_yolox_rgb(
+            &frame.rgb,
+            width,
+            height,
+            frame.width as usize,
+            origin_x,
+            origin_y,
+            &mut actual,
+        );
+        assert!(actual
+            .iter()
+            .zip(&expected)
+            .all(|(actual, expected)| actual.to_bits() == expected.to_bits()));
     }
 
     #[test]

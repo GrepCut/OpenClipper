@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "active": {
-    "windows-x86_64": "26.11.7"
+    "windows-x86_64": "26.11.7",
+    "darwin-aarch64": "26.11.6"
   },
   "releases": [
     {
@@ -576,6 +577,29 @@
           "name": "Open Clipper_26.11.7_x64-setup.exe.sig",
           "size": 428,
           "sha256": "862a2c2a0c9977aad2131746e411085c4b820cfb040b21ca573069a685585e5b"
+        }
+      ]
+    },
+    {
+      "version": "26.11.6",
+      "platform": "darwin-aarch64",
+      "promotedAt": "2026-11-20T09:06:50Z",
+      "pubDate": "2026-11-20T09:06:50Z",
+      "baseUrl": "https://updates.openclipper.grepcut.com",
+      "notes": "Open Clipper 26.11.6 dla macOS (podpis ad hoc)",
+      "previousActiveVersion": null,
+      "manifestPath": "r2_mirror/darwin/aarch64/latest.json",
+      "releasePath": "r2_mirror/darwin/aarch64/releases/26.11.6",
+      "files": [
+        {
+          "name": "Open Clipper_26.11.6_aarch64.app.tar.gz",
+          "size": 162666018,
+          "sha256": "d4ba10024ff1fbc3998a2b8c861b7e40a55cb786bf759f42b9ccbdf3d16af7de"
+        },
+        {
+          "name": "Open Clipper_26.11.6_aarch64.app.tar.gz.sig",
+          "size": 412,
+          "sha256": "11f321d22a4582b32826baff5156e8665d3915a7c6165356a5a5c200afb24136"
         }
       ]
     }

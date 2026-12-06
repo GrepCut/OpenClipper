@@ -42,7 +42,7 @@ pub(crate) fn build_summary(
         queued_detections: 0,
     })?;
     Ok(NativeVisionSummary {
-        engine: "winml",
+        engine: if cfg!(target_os = "macos") { "coreml" } else { "winml" },
         face_device: merged.face_device,
         object_device: merged.object_device,
         pose_device: merged.pose_device,

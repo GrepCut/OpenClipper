@@ -108,31 +108,41 @@ async function copyFileWithRetry(source, dest, { retries = 12, delayMs = 250 } =
 
 const root = join(import.meta.dirname, "..");
 const tauriDir = join(root, "src-tauri");
-const triple = process.env.TAURI_ENV_TARGET_TRIPLE ?? "x86_64-pc-windows-msvc";
+const mac = process.platform === "darwin";
+const dev = process.argv.includes("--dev");
+const triple = process.env.TAURI_ENV_TARGET_TRIPLE ?? (mac ? "aarch64-apple-darwin" : "x86_64-pc-windows-msvc");
 const profile =
-  process.env.CARGO_BUILD_PROFILE ?? process.env.CARGO_PROFILE ?? "release";
+  process.env.CARGO_BUILD_PROFILE ?? process.env.CARGO_PROFILE
+  ?? (dev || process.argv.includes("--debug") || process.env.TAURI_ENV_DEBUG === "true" ? "debug" : "release");
 const releaseFlag = profile === "release" ? ["--release"] : [];
+const protocolFeature = dev ? [] : ["--features", "tauri/custom-protocol"];
 const targetDirName = process.env.CARGO_TARGET_DIR ?? "target";
 const targetRoot = isAbsolute(targetDirName)
   ? targetDirName
   : join(tauriDir, targetDirName);
 const binName = triple.includes("windows") ? "open-clipper-mcp.exe" : "open-clipper-mcp";
-const source = join(targetRoot, profile, binName);
+const cargoTarget = process.env.OPEN_CLIPPER_CARGO_TARGET;
+const source = join(targetRoot, ...(cargoTarget ? [cargoTarget] : []), profile, binName);
 const destDir = join(tauriDir, "bin");
 const dest = join(
   destDir,
   `open-clipper-mcp-${triple}${triple.includes("windows") ? ".exe" : ""}`,
 );
 
-cleanupStagingArtifacts(destDir);
+if (!dev) cleanupStagingArtifacts(destDir);
 
 const build = spawnSync(
   "cargo",
-  ["build", "--bin", "open-clipper-mcp", ...releaseFlag],
+  [
+    "build", "--bin", "open-clipper-mcp",
+    ...releaseFlag,
+    ...protocolFeature,
+    ...(cargoTarget ? ["--target", cargoTarget] : []),
+  ],
   {
     cwd: tauriDir,
     stdio: "inherit",
-    shell: true,
+    shell: process.platform === "win32",
     env: process.env,
   },
 );
@@ -146,12 +156,7 @@ if (!existsSync(source)) {
   process.exit(1);
 }
 
-await copyFileWithRetry(source, dest);
-console.log(`Staged MCP binary: ${dest}`);
-
-const profileDir = join(targetRoot, profile);
-const besideApp = join(profileDir, binName);
-if (existsSync(profileDir) && besideApp !== source) {
-  await copyFileWithRetry(source, besideApp);
-  console.log(`Copied MCP binary beside app: ${besideApp}`);
+if (!dev) {
+  await copyFileWithRetry(source, dest);
+  console.log(`Staged MCP binary: ${dest}`);
 }

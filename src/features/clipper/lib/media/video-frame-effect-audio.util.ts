@@ -60,7 +60,7 @@ export async function assertExportAudioSupported(channels: number): Promise<void
     bitrate: AAC_BITRATE, sampleRate: EXPORT_AUDIO_SAMPLE_RATE,
     numberOfChannels: channels === 1 ? 1 : 2,
   })) {
-    throw new Error("This WebView2 cannot encode AAC at 48 kHz. Update WebView2 and retry. Your project is preserved.");
+    throw new Error("This WebView cannot encode AAC at 48 kHz. Update the system WebView and retry. Your project is preserved.");
   }
 }
 

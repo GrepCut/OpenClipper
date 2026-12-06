@@ -18,6 +18,9 @@ pub enum VisionModel {
 pub enum NativeVisionDevice {
     #[serde(rename = "directx-high-performance")]
     DirectXHighPerformance,
+    #[cfg(target_os = "macos")]
+    #[serde(rename = "coreml")]
+    CoreMl,
     #[serde(rename = "cpu")]
     Cpu,
 }

@@ -43,7 +43,7 @@ export interface PrefillFaceSampleCacheOptions {
   visionAblation?: VisionAblationConfig;
 }
 
-export type NativeVisionDevice = "directx-high-performance" | "cpu";
+export type NativeVisionDevice = "directx-high-performance" | "coreml" | "cpu";
 
 export interface VisionAblationConfig {
   disableObjectTileRecovery?: boolean;
@@ -99,7 +99,7 @@ export interface NativeVisionMetrics {
 }
 
 export interface NativeVisionCommandSummary {
-  engine: "winml";
+  engine: "winml" | "coreml";
   faceDevice: NativeVisionDevice;
   objectDevice: NativeVisionDevice;
   poseDevice: NativeVisionDevice;

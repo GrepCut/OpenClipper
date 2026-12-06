@@ -126,7 +126,8 @@ pub async fn install_app_update(
     #[cfg(not(target_os = "windows"))]
     app.restart();
 
-    Ok(())
+    #[cfg(target_os = "windows")]
+    return Ok(());
 }
 
 fn updater_endpoint() -> Result<Url, String> {

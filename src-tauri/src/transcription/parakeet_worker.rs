@@ -60,7 +60,7 @@ impl ParakeetService {
             .and_then(|value| value.clone())
     }
 
-    pub fn ensure_worker(&self) -> Result<(), TranscriptionError> {
+    fn ensure_worker(&self) -> Result<(), TranscriptionError> {
         let mut state = self
             .state
             .lock()
@@ -76,7 +76,9 @@ impl ParakeetService {
             return Err(TranscriptionError::ModelNotInstalled);
         }
 
-        let (provider, provider_name) = load_preferred(&model_dir, self.num_threads)?;
+        #[cfg(target_os = "macos")]
+        super::model_manager::fetch_native_package_in_background(&self.app, &model_dir);
+        let (mut provider, provider_name) = load_preferred(&model_dir, self.num_threads)?;
         let (job_tx, job_rx): (Sender<ParakeetJob>, Receiver<ParakeetJob>) =
             crossbeam_channel::unbounded();
 
@@ -105,6 +107,7 @@ impl ParakeetService {
                 TranscriptionError::ModelLoad(format!("Worker spawn failed: {error}"))
             })?;
 
+        log::info!("Parakeet runtime: {provider_name}");
         if let Ok(mut active_provider) = self.provider_name.lock() {
             *active_provider = Some(provider_name.clone());
         }

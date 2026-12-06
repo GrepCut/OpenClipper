@@ -349,7 +349,7 @@ export interface ClipperSmartCropBlob {
   analyzerVersion: string;
   modelId: string;
   /** Runtime provenance. */
-  engine?: "winml" | "wasm";
+  engine?: "winml" | "coreml" | "wasm";
   /** Present when the native analysis used temporal ByteTrack stabilization. */
   trackerVersion?: "bytetrack-v1" | "bytetrack-v2";
   clipStart: number;
@@ -401,7 +401,7 @@ export interface ClipperRuntimeSmartCropBlob {
   renderSchemaVersion: 1;
   analyzerVersion: string;
   modelId: string;
-  engine?: "winml" | "wasm";
+  engine?: "winml" | "coreml" | "wasm";
   trackerVersion?: "bytetrack-v1" | "bytetrack-v2";
   clipStart: number;
   clipEnd: number;

@@ -180,18 +180,67 @@ fn sync_ort_directml_dll() {
     }
 }
 
+fn stage_macos_libraries() {
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../third_party/macos-arm64/runtime");
+    println!("cargo:rerun-if-changed={}", runtime.display());
+    println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path/../Frameworks");
+    println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path/..");
+    let out_dir = std::env::var_os("OUT_DIR").expect("OUT_DIR");
+    let profile_name = std::env::var_os("PROFILE").expect("PROFILE");
+    let profile = Path::new(&out_dir)
+        .ancestors()
+        .find(|path| path.file_name() == Some(profile_name.as_os_str()))
+        .expect("Cargo profile directory");
+    stage_files(&runtime, profile);
+    let models = Path::new("resources/models/clipper-vision");
+    stage_files(models, &profile.join(models));
+    let variants = Path::new("resources/models/clipper-vision-macos");
+    println!("cargo:rerun-if-changed={}", variants.display());
+    if variants.is_dir() {
+        stage_files(variants, &profile.join(variants));
+    }
+}
+
+fn stage_files(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).expect("Cannot create staging directory");
+    for entry in fs::read_dir(source).expect("Cannot read staging source") {
+        let entry = entry.expect("Runtime resource");
+        let target = destination.join(entry.file_name());
+        // Core ML packages (*.mlpackage) are directories.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            stage_files(&entry.path(), &target);
+            continue;
+        }
+        if target.metadata().ok().zip(entry.metadata().ok()).is_some_and(|(old, new)| {
+            old.len() == new.len() && old.modified().ok() >= new.modified().ok()
+        }) {
+            continue;
+        }
+        let temporary = target.with_extension("stage-tmp");
+        fs::copy(entry.path(), &temporary).expect("Cannot stage runtime resource");
+        fs::rename(&temporary, &target).expect("Cannot install runtime resource");
+    }
+}
+
 fn main() {
     verify_clipper_vision_models();
     verify_youtube_solver();
-    if cfg!(target_os = "windows") {
+    let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target == "macos" {
+        stage_macos_libraries();
+    }
+    if target == "windows" {
         println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
         println!("cargo:rustc-link-arg-bins=/MANIFEST:NO");
         verify_sherpa_directml_libs();
         sync_ort_directml_dll();
-        println!(
-            "cargo:rustc-link-search=native=C:\\ffmpeg\\vcpkg\\installed\\x64-windows-static\\lib"
-        );
+        println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+        if let Some(directory) = std::env::var_os("FFMPEG_DIR") {
+            println!("cargo:rustc-link-search=native={}", Path::new(&directory).join("lib").display());
+        }
         println!("cargo:rustc-link-lib=static=avcodec");
         println!("cargo:rustc-link-lib=static=avdevice");
         println!("cargo:rustc-link-lib=static=avfilter");

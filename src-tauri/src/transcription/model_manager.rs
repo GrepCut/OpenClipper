@@ -227,6 +227,24 @@ pub fn download_and_install_model(app: &AppHandle) -> Result<PathBuf, Transcript
 }
 
 pub fn ensure_model_files(app: &AppHandle) -> Result<PathBuf, TranscriptionError> {
+    let model_dir = ensure_sherpa_model_files(app)?;
+    #[cfg(target_os = "macos")]
+    crate::infra::model_cache::download_macos_package(app, &model_dir, super::parakeet_coreml::MARKER_FILE);
+    Ok(model_dir)
+}
+
+/// Installs from before the package was published fetch it on first use.
+#[cfg(target_os = "macos")]
+pub fn fetch_native_package_in_background(app: &AppHandle, model_dir: &Path) {
+    use super::parakeet_coreml::{package_complete, package_dir, MARKER_FILE};
+    static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let missing = package_dir(model_dir).is_some_and(|dir| !package_complete(&dir));
+    if crate::infra::coreml::enabled() && missing {
+        crate::infra::model_cache::fetch_macos_package_in_background(app, model_dir, MARKER_FILE, &FETCHING);
+    }
+}
+
+fn ensure_sherpa_model_files(app: &AppHandle) -> Result<PathBuf, TranscriptionError> {
     let _guard = DOWNLOAD_LOCK
         .lock()
         .map_err(|_| TranscriptionError::ModelLoad("Download lock poisoned".into()))?;
