@@ -2,7 +2,7 @@ import type { User } from "../types/auth.types";
 
 export function getUserDisplayName(user: User): string {
   const name = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
-  return name || user.email;
+  return name || user.email || "Account";
 }
 
 export function getUserInitials(user: User): string {

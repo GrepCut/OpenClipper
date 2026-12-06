@@ -7,6 +7,14 @@ import { OAuthProcessingLayout } from "./oauth-processing-layout.component";
 import { exchangeDesktopTicketIfNeeded } from "./oauth-callback-utils.util";
 import { trackEvent } from "../../../lib/analytics.util";
 import { consumeAuthReturnPath } from "../../../shared/auth/auth-return-path.util";
+import { authService } from "../../../services/auth.service";
+
+const LOGIN_ERRORS = new Map([
+  ["apple_email_in_use", "This email is already in use. Sign in with the method you used to create your account."],
+  ["apple_account_banned", "This account has been suspended."],
+  ["apple_login_failed", "Apple sign-in could not be completed. Try again from OpenClipper."],
+  ["apple_account_exists", "This email belongs to an account that uses Sign in with Apple. Continue with Apple instead."],
+]);
 
 export function OAuthSuccess() {
   const navigate = useNavigate();
@@ -14,28 +22,36 @@ export function OAuthSuccess() {
   const { checkAuthStatus, completeDesktopLogin } = useAuth();
   const hasRun = useRef(false);
 
-  const ticket = useMemo(
-    () => new URLSearchParams(location.search).get("ticket"),
-    [location.search],
-  );
-
-  const intentToken = useMemo(
-    () => new URLSearchParams(location.search).get("intent"),
-    [location.search],
-  );
+  const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const ticket = params.get("ticket");
+  const intentToken = params.get("intent");
+  const error = params.get("error");
+  const isApple = params.get("provider") === "apple";
 
   useEffect(() => {
     if (hasRun.current) return;
     hasRun.current = true;
 
     void finalizeOAuth();
-  }, [ticket, intentToken]);
+  }, [params]);
 
   const finalizeOAuth = async () => {
+    if (error) {
+      if (error === "apple_login_cancelled") {
+        appToast.info("Apple sign-in cancelled");
+        navigate("/auth", { replace: true });
+        return;
+      }
+      return handleLoginError(LOGIN_ERRORS.get(error));
+    }
     try {
       if (isTauri() && ticket) {
-        await handleTauriLogin(ticket);
+        const verifier = isApple ? authService.getAppleVerifier() : undefined;
+        if (isApple && !verifier) throw new Error("Apple sign-in attempt expired.");
+        await exchangeDesktopTicketIfNeeded(ticket, { completeDesktopLogin, verifier });
+        if (verifier) authService.clearAppleVerifier(verifier);
       } else {
+        if (isApple) throw new Error("Missing Apple desktop sign-in ticket.");
         await checkAuthStatus();
       }
 
@@ -60,16 +76,10 @@ export function OAuthSuccess() {
     }
   };
 
-  const handleTauriLogin = async (authTicket: string) => {
-    await exchangeDesktopTicketIfNeeded(authTicket, {
-      completeDesktopLogin,
-    });
-  };
-
-  const handleLoginError = () => {
+  const handleLoginError = (message = "Failed to finalize login. Try again.") => {
     appToast.error(
       "Login error",
-      "Failed to finalize login. Try again.",
+      message,
       { duration: 5000 }
     );
     navigate("/auth", { replace: true });

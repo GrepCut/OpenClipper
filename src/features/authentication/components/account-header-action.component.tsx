@@ -97,7 +97,7 @@ export function AccountHeaderAction() {
           color={theme.text.primary}
           maxW="160px"
           truncate
-          title={user.email}
+          title={user.email ?? undefined}
         >
           {displayName}
         </Text>
@@ -115,7 +115,7 @@ export function AccountHeaderAction() {
           disabled={isLoggingOut}
           aria-busy={isLoggingOut}
           aria-label="Log out"
-          title={`Sign out (${user.email})`}
+          title={user.email ? `Sign out (${user.email})` : "Sign out"}
           onClick={() => {
             if (isLoggingOut) return;
             setIsLogoutModalOpen(true);

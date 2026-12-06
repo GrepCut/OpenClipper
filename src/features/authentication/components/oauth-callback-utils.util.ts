@@ -17,6 +17,7 @@ export interface OAuthSearchParams {
 }
 
 export interface DesktopLoginActions {
+  verifier?: string;
   completeDesktopLogin: (payload: {
     token: string;
     refreshToken: string;
@@ -43,7 +44,7 @@ export async function exchangeDesktopTicketIfNeeded(
     return;
   }
 
-  const response = await authService.exchangeDesktopTicket(ticket);
+  const response = await authService.exchangeDesktopTicket(ticket, actions.verifier);
   markDesktopTicketAsExchanged(ticket);
   actions.completeDesktopLogin({
     token: response.token,

@@ -1,5 +1,6 @@
 import {
   Box,
+  Button,
   Flex,
   Heading,
   Text,
@@ -7,7 +8,7 @@ import {
 } from "@chakra-ui/react";
 import { motion } from "framer-motion";
 import { Chrome } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { MainButton } from "../../../shared/components/buttons/main-button.component";
 import { authService } from "../../../services/auth.service";
@@ -142,6 +143,19 @@ const SpeedLinesFront = () => {
 
 function AuthPageContent() {
   const location = useLocation();
+  const [appleEnabled, setAppleEnabled] = useState(false);
+  const [openingApple, setOpeningApple] = useState(false);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const controller = new AbortController();
+    void authService.appleSignInEnabled(controller.signal)
+      .then(setAppleEnabled)
+      .catch(() => {
+        if (!controller.signal.aborted) setAppleEnabled(false);
+      });
+    return () => controller.abort();
+  }, []);
 
   const intentToken = useMemo(
     () => new URLSearchParams(location.search).get("intent"),
@@ -153,6 +167,19 @@ function AuthPageContent() {
       if (/os error 1223|cancell?ed by the user/i.test(String(error))) return;
       appToast.error("Could not open sign-in", "Try again or check your default browser settings.");
     });
+  };
+
+  const handleAppleLogin = async () => {
+    setOpeningApple(true);
+    try {
+      await authService.beginAppleLogin();
+    } catch (error) {
+      if (!/os error 1223|cancell?ed by the user/i.test(String(error))) {
+        appToast.error("Could not start Apple sign-in", "Try again or check your connection and default browser.");
+      }
+    } finally {
+      setOpeningApple(false);
+    }
   };
 
   return (
@@ -196,20 +223,36 @@ function AuthPageContent() {
             Log in to continue working on your projects.
           </Text>
 
-          <MainButton
-            onClick={handleGoogleLogin}
-            width="100%"
-            size="lg"
-            height="64px"
-            fontSize="xl"
-            mb={12}
-            _hover={{
-              transform: "translateY(-2px)",
-            }}
-          >
-            <Chrome size={32} style={{ marginRight: 12 }} />
-            Continue with Google
-          </MainButton>
+          <Flex direction="column" gap={3} maxW={appleEnabled ? "375px" : undefined} mx="auto" mb={12}>
+            <MainButton
+              onClick={handleGoogleLogin}
+              width="100%"
+              size="lg"
+              height="64px"
+              fontSize="xl"
+              _hover={{ transform: "translateY(-2px)" }}
+            >
+              <Chrome size={32} style={{ marginRight: 12 }} />
+              Continue with Google
+            </MainButton>
+            {appleEnabled && (
+              <Button
+                type="button"
+                aria-label="Sign in with Apple"
+                onClick={() => void handleAppleLogin()}
+                disabled={openingApple}
+                variant="plain"
+                width="100%"
+                height="auto"
+                p={0}
+                borderRadius="12px"
+                _focusVisible={{ outline: "2px solid white", outlineOffset: "3px" }}
+                _hover={{ filter: "brightness(0.92)" }}
+              >
+                <Image src={asset("/sign-in-with-apple.png")} alt="" w="100%" />
+              </Button>
+            )}
+          </Flex>
         </Box>
       </Flex>
     </Flex>
