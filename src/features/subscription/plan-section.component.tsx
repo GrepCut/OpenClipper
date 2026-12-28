@@ -7,8 +7,8 @@ import {
   CheckCircle2,
   CircleX,
   CreditCard,
+  Info,
   RotateCcw,
-  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import type { SubscriptionInfo } from "../../services/types/payments.types";
@@ -51,7 +51,7 @@ function describeStatus(info: SubscriptionInfo): PlanStatus {
 
   if (!hasSubscription(info)) {
     return {
-      icon: Sparkles,
+      icon: Info,
       tone: "gray.400",
       title: "You are on the Free plan",
       description:

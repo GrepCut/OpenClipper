@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { Grid, Text, VStack } from "@chakra-ui/react";
+import { Box, Grid, HStack, Text, VStack } from "@chakra-ui/react";
 import { RotateCcw } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { paymentsService } from "../../services/payments.service";
 import type { PublicBenefits } from "../../services/types/benefits.types";
 import type { SubscriptionInfo } from "../../services/types/payments.types";
+import { rememberAuthReturnPath } from "../../shared/auth/auth-return-path.util";
 import { AppLoader } from "../../shared/components/app-loader.component";
 import { OutlinedActionButton } from "../../shared/components/buttons/outlined-action-button.component";
 import { StyledModal } from "../../shared/components/styled-modal.component";
+import { useAuthStore } from "../../shared/stores/use-auth-store.store";
 import { SubscriptionTier } from "../../shared/types/subscription-tier.types";
 import { appToast } from "../../shared/utils/toast.service";
 import { useTheme } from "../../theme";
@@ -31,6 +34,18 @@ import { PlanChangeDialog, type PlanChange } from "./plan-change-dialog.componen
 import { PAYWALL_Z_INDEX } from "./subscription.constants";
 import { useSubscriptionStore } from "./subscription.store";
 
+/** Guests see the plans like a Free account. Whether they can get a trial is known only after the login. */
+const GUEST_INFO: SubscriptionInfo = {
+  status: null,
+  currentPeriodEnd: null,
+  cancelAtPeriodEnd: false,
+  tier: SubscriptionTier.FREE,
+  scheduledTier: null,
+  isTrialing: false,
+  trialEligible: false,
+  isPaddleManaged: false,
+};
+
 function describePlans(info: SubscriptionInfo, platformName: string | null): string {
   if (info.isTrialing)
     return "Your trial covers YouTube and TikTok. Posts to X use AI credits, which start with your first payment.";
@@ -53,7 +68,13 @@ export function PricingModal() {
   const isOpen = usePaywallStore((state) => state.isOpen);
   const platform = usePaywallStore((state) => state.platform);
   const close = usePaywallStore((state) => state.close);
-  const info = useSubscriptionStore((state) => state.info);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const isGuest = useAuthStore(
+    (state) => state.hasTriedInit && (!state.user || !state.isAuthenticated),
+  );
+  const accountInfo = useSubscriptionStore((state) => state.info);
+  const info = isGuest ? GUEST_INFO : accountInfo;
   const benefits = useSubscriptionStore((state) => state.benefits);
   const benefitsFailed = useSubscriptionStore((state) => state.benefitsFailed);
   const { fetchInfo, fetchBenefits } = useSubscriptionStore.getState();
@@ -75,6 +96,12 @@ export function PricingModal() {
   }, [isOpen, load]);
 
   const subscribe = async (tier: PaidTier, trial: boolean) => {
+    if (isGuest) {
+      rememberAuthReturnPath(`${location.pathname}${location.search}${location.hash}`);
+      close();
+      navigate("/auth");
+      return;
+    }
     setPending({ tier, trial });
     try {
       const checkout = await paymentsService.createCheckoutSession(tier, trial);
@@ -119,11 +146,6 @@ export function PricingModal() {
   const renderPaidCard = (loaded: PublicBenefits, current: SubscriptionInfo, tier: PaidTier) => {
     const plan = planForTier(loaded, tier);
     const { kind, label } = resolvePlanAction(current, tier);
-    const offersTrial = kind === "checkout" && plan.trialDays > 0 && current.trialEligible;
-    const button = (trial: boolean) => ({
-      loading: pending?.tier === tier && pending.trial === trial,
-      disabled: pending !== null,
-    });
     const handlers = {
       checkout: () => void subscribe(tier, false),
       billing: () => void openCustomerPortal(),
@@ -135,7 +157,8 @@ export function PricingModal() {
         kind === "activate" || kind === "switch" || kind === "keep"
           ? () => setPlanChange({ kind, tier })
           : handlers[kind],
-      ...button(false),
+      loading: pending?.tier === tier && !pending.trial,
+      disabled: pending !== null,
     };
     return (
       <PlanCard
@@ -144,18 +167,45 @@ export function PricingModal() {
         plan={plan}
         isCurrent={hasSubscription(current) && chosenTier(current) === tier}
         isRecommended={recommendedTier(current) === tier}
-        note={offersTrial ? trialNote(plan) : PLAN_CARD_COPY[plan.tier].note}
-        primary={
-          offersTrial
-            ? {
-                label: `Start ${plan.trialDays}-day free trial`,
-                onClick: () => void subscribe(tier, true),
-                ...button(true),
-              }
-            : action
-        }
-        secondary={offersTrial ? action : undefined}
+        note={PLAN_CARD_COPY[plan.tier].note}
+        primary={action}
       />
+    );
+  };
+
+  /** Kept out of the cards, so a free trial of Pro does not compete with the recommended plan. */
+  const renderTrialOffer = (loaded: PublicBenefits, current: SubscriptionInfo) => {
+    const tier = SubscriptionTier.PRO;
+    const plan = planForTier(loaded, tier);
+    const canCheckout = resolvePlanAction(current, tier).kind === "checkout";
+    if (!canCheckout || plan.trialDays <= 0 || !current.trialEligible) return null;
+    return (
+      <HStack
+        justify="space-between"
+        gap={4}
+        px={4}
+        py={3}
+        borderRadius="2xl"
+        border="1px solid"
+        borderColor={theme.border.primary}
+      >
+        <Box minW={0}>
+          <Text fontSize="sm" fontWeight="semibold" color={theme.text.primary}>
+            Want the AI tools too? Try Pro free for {plan.trialDays} days.
+          </Text>
+          <Text fontSize="xs" color={theme.text.muted}>
+            {trialNote(plan)}
+          </Text>
+        </Box>
+        <OutlinedActionButton
+          flexShrink={0}
+          loading={pending?.tier === tier && pending.trial}
+          disabled={pending !== null}
+          onClick={() => void subscribe(tier, true)}
+        >
+          Start trial
+        </OutlinedActionButton>
+      </HStack>
     );
   };
 
@@ -194,6 +244,7 @@ export function PricingModal() {
               {renderFreeCard(benefits, info)}
               {PAID_TIERS.map((tier) => renderPaidCard(benefits, info, tier))}
             </Grid>
+            {renderTrialOffer(benefits, info)}
           </VStack>
         ) : (
           <VStack py={16}>

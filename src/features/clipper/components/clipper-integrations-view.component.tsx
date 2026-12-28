@@ -21,7 +21,8 @@ import { AppLoader } from "../../../shared/components/app-loader.component";
 import { useLocation, useNavigate } from "react-router-dom";
 import { rememberAuthReturnPath } from "../../../shared/auth/auth-return-path.util";
 import { blockedByPaywall, openPaywallForError } from "../../subscription/paywall.store";
-import { PlanRequiredOverlay } from "../../subscription/plan-required-overlay.component";
+import { PlanLockIcon } from "../../subscription/plan-lock-icon.component";
+import { PlanRequiredBanner } from "../../subscription/plan-required-banner.component";
 import {
   canPublishTo,
   isComingSoonPlatform,
@@ -109,16 +110,17 @@ function PlatformIntegrationSection({
                 Coming soon
               </Box>
             ) : null}
-            <PlanRequiredOverlay locked={locked && !comingSoon}>
-              <OutlinedActionButton
-                loading={isConnecting}
-                onClick={onConnect}
-                whiteSpace="nowrap"
-                disabled={comingSoon}
-              >
-                Add account
-              </OutlinedActionButton>
-            </PlanRequiredOverlay>
+            <OutlinedActionButton
+              loading={isConnecting}
+              onClick={onConnect}
+              whiteSpace="nowrap"
+              disabled={comingSoon}
+              startIcon={
+                locked && !comingSoon ? <PlanLockIcon /> : undefined
+              }
+            >
+              Add account
+            </OutlinedActionButton>
           </HStack>
         </HStack>
 
@@ -334,6 +336,8 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
           Connect multiple accounts per platform. Publishing lets you choose which linked account to use.
         </Text>
       </VStack>
+
+      <PlanRequiredBanner />
 
       <VStack align="stretch" gap={3}>
         <PlatformIntegrationSection

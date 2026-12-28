@@ -9,7 +9,7 @@ export interface PlanBenefits {
   capabilities: string[];
 }
 
-/** The part of `GET /public/benefits` that the plan cards show. */
+/** The part of `GET /public/plans` that the plan cards show. */
 export interface PublicBenefits {
   plans: PlanBenefits[];
   publishing: { xCreditsPerPost: number };

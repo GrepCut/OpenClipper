@@ -116,7 +116,7 @@ export const DEFAULT_CLIPPER_SETTINGS: ClipperSettings = {
     enabled: true,
     presetId: DEFAULT_CAPTION_PRESET_ID,
     position: "bottom",
-    size: "medium",
+    size: "extra-small",
     wordsPerGroup: 4,
   },
   branding: DEFAULT_CLIPPER_BRANDING_SETTINGS,

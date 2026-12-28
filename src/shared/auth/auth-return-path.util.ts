@@ -10,9 +10,14 @@ export function isSafeInternalReturnPath(value: string | null | undefined): valu
   );
 }
 
+/** The finished render lives only in memory, so the way back leads to the saved exports. */
+function toRestorablePath(path: string): string {
+  return path.replace(/^(\/clipper\/[^/?#]+)\/rendering(?=[/?#]|$).*$/, "$1/exports");
+}
+
 export function rememberAuthReturnPath(path: string): void {
   if (isSafeInternalReturnPath(path)) {
-    sessionStorage.setItem(AUTH_RETURN_PATH_KEY, path);
+    sessionStorage.setItem(AUTH_RETURN_PATH_KEY, toRestorablePath(path));
   }
 }
 
@@ -22,7 +27,7 @@ export function peekAuthReturnPath(fallback = "/clipper"): string {
 }
 
 export function consumeAuthReturnPath(fallback = "/clipper"): string {
-  const stored = sessionStorage.getItem(AUTH_RETURN_PATH_KEY);
+  const path = peekAuthReturnPath(fallback);
   sessionStorage.removeItem(AUTH_RETURN_PATH_KEY);
-  return peekAuthReturnPath(fallback);
+  return path;
 }

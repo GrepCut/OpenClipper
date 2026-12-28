@@ -150,7 +150,7 @@ export function ClipperHomePage() {
         ) : activeTab === "mcp" ? (
           <ClipperHomeMcpView />
         ) : activeTab === "publish" ? (
-          <ClipperPublishView />
+          <ClipperPublishView onOpenProjects={() => setActiveTab("projects")} />
         ) : activeTab === "owners" ? (
           <ClipperOwnersView
             onOpenIntegrations={() => setActiveTab("integrations")}

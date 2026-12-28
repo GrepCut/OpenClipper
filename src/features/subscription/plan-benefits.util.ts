@@ -21,7 +21,7 @@ export const PLAN_CARD_COPY: Record<
     name: "Pro",
     desc: "Publish, and create faster with AI.",
     period: "per month",
-    note: "Billed monthly",
+    note: "Cancel anytime. + tax where applicable",
   },
 };
 
@@ -45,12 +45,16 @@ export function planForTier(benefits: PublicBenefits, tier: SubscriptionTier): P
   return plan;
 }
 
+/** Posts to X that the monthly credits of a plan cover. */
+function xPostsPerMonth(plan: PlanBenefits, { publishing }: PublicBenefits): string {
+  return Math.floor(plan.monthlyCredits / publishing.xCreditsPerPost).toLocaleString("en-US");
+}
+
 /** Feature lists of a card: publishing first, then what the same plan unlocks in GrepCut Studio. */
 export function planFeatureGroups(
   plan: PlanBenefits,
-  { publishing }: PublicBenefits,
+  benefits: PublicBenefits,
 ): PlanFeatureGroup[] {
-  const xPostsPerMonth = Math.floor(plan.monthlyCredits / publishing.xCreditsPerPost);
   const has = (capability: string) => plan.capabilities.includes(capability);
   return [
     {
@@ -60,7 +64,7 @@ export function planFeatureGroups(
         { label: "Publish to TikTok", unlimited: true, enabled: has("social_publishing") },
         {
           label: "Publish to X",
-          chip: `up to ${xPostsPerMonth.toLocaleString("en-US")} posts/mo`,
+          chip: `up to ${xPostsPerMonth(plan, benefits)} posts/mo`,
           enabled: has("x_publishing"),
         },
         { label: "Export to files, no watermark", enabled: true },
@@ -78,7 +82,7 @@ export function planFeatureGroups(
   ];
 }
 
-/** What happens after the trial, shown under its button. The trial never has credits, so it has no posts to X. */
+/** What happens after the trial, shown next to its button. The trial never has credits, so it has no posts to X. */
 export function trialNote(plan: PlanBenefits): string {
-  return `Includes YouTube and TikTok. Credits and posts to X start with your first payment. $${plan.priceUsd}/mo after ${plan.trialDays} days, cancel anytime. Card required.`;
+  return `Then $${plan.priceUsd}/mo, cancel anytime. Card required. Credits and posts to X start with your first payment.`;
 }

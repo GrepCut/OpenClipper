@@ -143,8 +143,12 @@ const SpeedLinesFront = () => {
 
 const APPLE_SIGN_IN_CACHE_KEY = "openclipper_apple_sign_in_enabled";
 
+function supportsAppleSignIn(): boolean {
+  return isTauri() && !/Win/i.test(navigator.platform || navigator.userAgent);
+}
+
 function initialAppleSignInEnabled(): boolean {
-  if (!isTauri()) return false;
+  if (!supportsAppleSignIn()) return false;
   try {
     const cached = localStorage.getItem(APPLE_SIGN_IN_CACHE_KEY);
     if (cached === "true") return true;
@@ -161,7 +165,7 @@ function AuthPageContent() {
   const [openingApple, setOpeningApple] = useState(false);
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!supportsAppleSignIn()) return;
     const controller = new AbortController();
     void authService.appleSignInEnabled(controller.signal)
       .then((enabled) => {

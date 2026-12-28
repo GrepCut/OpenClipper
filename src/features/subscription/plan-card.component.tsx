@@ -17,7 +17,6 @@ interface PlanCardProps {
   benefits: PublicBenefits;
   plan: PlanBenefits;
   primary: PlanCardButton;
-  secondary?: PlanCardButton;
   note: string;
   isCurrent: boolean;
   isRecommended?: boolean;
@@ -27,7 +26,6 @@ export function PlanCard({
   benefits,
   plan,
   primary,
-  secondary,
   note,
   isCurrent,
   isRecommended = false,
@@ -92,7 +90,7 @@ export function PlanCard({
         </Text>
       </Box>
 
-      <Box minH="142px">
+      <Box>
         <Button
           w="100%"
           h="44px"
@@ -109,24 +107,6 @@ export function PlanCard({
         >
           {primary.label}
         </Button>
-        {secondary ? (
-          <Button
-            mt={1.5}
-            w="100%"
-            h="36px"
-            variant="ghost"
-            borderRadius="full"
-            fontSize="sm"
-            fontWeight="600"
-            color={palette.text}
-            _hover={{ bg: palette.panelBg }}
-            loading={secondary.loading}
-            disabled={secondary.disabled || !secondary.onClick}
-            onClick={secondary.onClick}
-          >
-            {secondary.label}
-          </Button>
-        ) : null}
         <Text mt={2} textAlign="center" fontSize="11px" lineHeight="1.45" color={palette.muted}>
           {note}
         </Text>

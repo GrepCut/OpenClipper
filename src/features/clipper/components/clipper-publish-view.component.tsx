@@ -30,6 +30,7 @@ import {
 import { useClipperPublishExportDelete } from "../hooks/use-clipper-publish-export-delete.hook";
 import { useClipperPublishMap } from "../hooks/use-clipper-publish-map.hook";
 import { resolveExportMapItemMedia } from "../shared/clipper-publish-graph.util";
+import { clipperTheme } from "../shared/theme.util";
 import type { ClipperFormatResult } from "../shared/state.util";
 import { ClipperPublishGraph } from "./clipper-publish-graph.component";
 import { ClipperPublishDetailPanel } from "./clipper-publish-detail-panel.component";
@@ -43,11 +44,16 @@ import {
 } from "../shared/resolve-owner-publish-connection.util";
 import type { OwnerPublishConnectionResult } from "../shared/clipper-owner-channels.util";
 import { blockedByPaywall, openPaywallForError } from "../../subscription/paywall.store";
+import { PlanRequiredBanner } from "../../subscription/plan-required-banner.component";
 import { publishErrorMessage } from "../shared/clipper-social-publish-record.util";
 import { loadClipperSettings } from "../settings/settings-storage.util";
 import { getFillMetadataAgentPrompt } from "../shared/clipper-fill-metadata-agent-prompt.util";
 
-export function ClipperPublishView() {
+interface ClipperPublishViewProps {
+  onOpenProjects: () => void;
+}
+
+export function ClipperPublishView({ onOpenProjects }: ClipperPublishViewProps) {
   const { theme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -316,6 +322,8 @@ export function ClipperPublishView() {
         </HStack>
       </HStack>
 
+      {canUseAccountFeatures ? <PlanRequiredBanner /> : null}
+
       {loading && items.length === 0 ? (
         <Center py={16} flex="1">
           <AppLoader />
@@ -335,6 +343,16 @@ export function ClipperPublishView() {
           <Text color={theme.text.muted}>
             Export clips from a project session to see them on the publish map.
           </Text>
+          <OutlinedActionButton
+            mt={4}
+            bg={clipperTheme.accent}
+            borderColor="transparent"
+            color="white"
+            _hover={{ filter: "brightness(1.08)" }}
+            onClick={onOpenProjects}
+          >
+            Go to projects
+          </OutlinedActionButton>
         </Box>
       ) : (
         <ClipperPublishSplitLayout

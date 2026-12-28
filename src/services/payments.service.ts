@@ -13,7 +13,7 @@ export const paymentsService = {
 
   getPublicBenefits: () =>
     apiClient
-      .get<PublicBenefits>("/public/benefits", { timeout: REQUEST_TIMEOUT_MS })
+      .get<PublicBenefits>("/public/plans", { timeout: REQUEST_TIMEOUT_MS })
       .then((response) => response.data),
 
   createCheckoutSession: (tier: SubscriptionTier, trial: boolean) =>
