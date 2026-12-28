@@ -1,5 +1,6 @@
 import axios from "axios";
 import { apiClient } from "../shared/utils/api-client.util";
+import { pollPublishJob } from "./poll-publish-job.util";
 import type {
   ClipperStagedPublishResponse,
   ClipperStagingInitResponse,
@@ -7,8 +8,13 @@ import type {
   SocialPublishResponse,
 } from "./types/social-auth.types";
 
+export type R2StagedPlatform = "facebook" | "instagram" | "threads" | "x";
+
+/** The backend uploads the whole file to X itself, so a post may take up to 20 minutes. */
+const X_POLL_ATTEMPTS = 400;
+
 export interface R2StagingPublishParams {
-  platform: "facebook" | "instagram" | "threads";
+  platform: R2StagedPlatform;
   projectId: string;
   exportId: string;
   connectionId?: string;
@@ -18,6 +24,7 @@ export interface R2StagingPublishParams {
   title: string;
   description?: string;
   privacyStatus: SocialPrivacyStatus;
+  onJobCreated?: (jobId: string) => Promise<void>;
   onUploadProgress?: (progress: number) => void;
   onUploadPhaseChange?: (phase: "uploading" | "publishing") => void;
 }
@@ -25,7 +32,7 @@ export interface R2StagingPublishParams {
 async function uploadPartsToR2(
   video: File,
   jobId: string,
-  platform: "facebook" | "instagram" | "threads",
+  platform: R2StagedPlatform,
   partSize: number,
   totalParts: number,
   onUploadProgress?: (progress: number) => void,
@@ -83,6 +90,7 @@ export async function publishClipperViaR2Staging(
   );
 
   const { jobId, partSize, totalParts } = staging.data;
+  await params.onJobCreated?.(jobId);
 
   await uploadPartsToR2(
     params.video,
@@ -99,7 +107,13 @@ export async function publishClipperViaR2Staging(
   );
 
   if (response.data.status === "processing") {
-    const polled = await pollPublishJob(response.data.jobId);
+    const polled = await pollPublishJob(
+      response.data.jobId,
+      params.platform === "x" ? { maxAttempts: X_POLL_ATTEMPTS } : undefined,
+    );
+    if (polled.status === "failed") {
+      throw new Error(polled.error || "Publishing failed");
+    }
     return {
       jobId: polled.id,
       status: polled.status,
@@ -114,18 +128,4 @@ export async function publishClipperViaR2Staging(
     externalId: response.data.externalId ?? undefined,
     watchUrl: response.data.watchUrl ?? undefined,
   };
-}
-
-async function pollPublishJob(jobId: string) {
-  const maxAttempts = 40;
-  const intervalMs = 3000;
-  let last = await apiClient.get(`/social/publish/${jobId}`).then((r) => r.data);
-  for (let i = 0; i < maxAttempts; i++) {
-    if (last.status === "published" || last.status === "failed") {
-      return last;
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
-    last = await apiClient.get(`/social/publish/${jobId}`).then((r) => r.data);
-  }
-  return last;
 }

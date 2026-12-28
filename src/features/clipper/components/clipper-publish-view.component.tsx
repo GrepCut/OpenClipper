@@ -42,6 +42,8 @@ import {
   showOwnerPublishBlockedToast,
 } from "../shared/resolve-owner-publish-connection.util";
 import type { OwnerPublishConnectionResult } from "../shared/clipper-owner-channels.util";
+import { blockedByPaywall, openPaywallForError } from "../../subscription/paywall.store";
+import { publishErrorMessage } from "../shared/clipper-social-publish-record.util";
 import { loadClipperSettings } from "../settings/settings-storage.util";
 import { getFillMetadataAgentPrompt } from "../shared/clipper-fill-metadata-agent-prompt.util";
 
@@ -185,14 +187,17 @@ export function ClipperPublishView() {
 
   const handleRequestConnect = useCallback(
     (platform: SocialPublishablePlatform) => {
-      if (!canUseAccountFeatures) return;
+      if (!canUseAccountFeatures || blockedByPaywall(platform)) return;
       const flow = oauthFlowForPlatform(platform);
       const returnPath = `${location.pathname}?tab=publish`;
-      if (flow === "youtube") {
-        void youtubeAuthService.redirectToYoutubeConnect(returnPath);
-        return;
-      }
-      void socialAuthService.redirectToConnect(flow, returnPath);
+      const redirect =
+        flow === "youtube"
+          ? youtubeAuthService.redirectToYoutubeConnect(returnPath)
+          : socialAuthService.redirectToConnect(flow, returnPath);
+      redirect.catch((error: unknown) => {
+        if (openPaywallForError(error, platform)) return;
+        appToast.error("Could not start connection", publishErrorMessage(error, "Please try again."));
+      });
     },
     [canUseAccountFeatures, location.pathname],
   );
@@ -210,12 +215,13 @@ export function ClipperPublishView() {
   const handlePublishExport = useCallback(
     async (item: ClipperExportMapItem, platform: SocialPublishablePlatform) => {
       if (openingPublishRef.current || publishOpen) return;
-      if (!item.clipperOwnerId) {
-        appToast.error("Owner required", "Assign an owner to this project before publishing.");
-        return;
-      }
       if (!canUseAccountFeatures) {
         requestAccount();
+        return;
+      }
+      if (blockedByPaywall(platform)) return;
+      if (!item.clipperOwnerId) {
+        appToast.error("Owner required", "Assign an owner to this project before publishing.");
         return;
       }
 
@@ -251,13 +257,14 @@ export function ClipperPublishView() {
   );
 
   const handlePublishDialogClose = useCallback(() => {
+    if (publishItem) markPublishing(`${publishItem.id}:${publishPlatform}`, false);
     setPublishOpen(false);
     setPublishItem(null);
     setPublishResult(null);
     setPublishConnection(null);
     setPublishTargetPlatform("youtube");
     void refresh();
-  }, [refresh]);
+  }, [markPublishing, publishItem, publishPlatform, refresh]);
 
   const handleMetadataSaved = useCallback(
     (_exportId: string, _fields: ExportSocialFields) => {

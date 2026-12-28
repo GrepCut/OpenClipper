@@ -54,9 +54,22 @@ export interface MetaTargetsResponse {
   metaConnectionId: string | null;
 }
 
+/** Whether the user's plan includes publishing to every platform except X. */
+export interface SocialPublishingAccess {
+  allowed: boolean;
+}
+
+/** Whether the user's plan includes posting to X and what one post costs. */
+export interface XPublishingAccess {
+  allowed: boolean;
+  creditsPerPost: number;
+}
+
 export interface SocialAllStatusResponse {
   platforms: Record<SocialPublishablePlatform, SocialStatusResponse>;
   metaTargets: MetaTargetsResponse;
+  socialPublishing: SocialPublishingAccess;
+  xPublishing: XPublishingAccess;
 }
 
 export interface SocialPublishResponse {
@@ -105,6 +118,7 @@ export interface PublishClipperToSocialParams {
   description?: string;
   privacyStatus: SocialPrivacyStatus;
   expectedFileSize?: number;
+  onJobCreated?: (jobId: string) => Promise<void>;
   onUploadProgress?: (progress: number) => void;
   onUploadPhaseChange?: (phase: "uploading" | "publishing") => void;
 }

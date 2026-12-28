@@ -10,11 +10,23 @@ use crate::video::jobs::registry::NativeJobRegistry;
 use tauri::Manager;
 use tauri_plugin_log::{Target, TargetKind};
 
+/// Logs to stderr and ignores write failures. The built-in stderr target panics when
+/// the other end of the pipe is gone, which would close the whole app.
+fn stderr_log_target() -> Target {
+    use std::io::Write;
+    use tauri_plugin_log::fern;
+
+    let output = fern::Output::call(|record| {
+        let _ = writeln!(std::io::stderr(), "{}", record.args());
+    });
+    Target::new(TargetKind::Dispatch(fern::Dispatch::new().chain(output)))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(
         tauri_plugin_log::Builder::new()
-            .targets([Target::new(TargetKind::Stderr)])
+            .targets([stderr_log_target()])
             .build(),
     );
     #[cfg(any(windows, target_os = "linux"))]

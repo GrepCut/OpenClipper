@@ -2,13 +2,12 @@ import { apiClient } from "../shared/utils/api-client.util";
 import axios from "axios";
 import { openExternalAuthUrl } from "../shared/utils/desktop-auth.util";
 import { getAuthClient } from "../shared/utils/auth-client.util";
+import { pollPublishJob } from "./poll-publish-job.util";
 import { publishClipperViaR2Staging } from "./social-r2-staging.util";
-import { uploadVideoToX } from "./provider-x-upload.util";
 import type {
   PublishClipperToSocialParams,
   SocialDisconnectResponse,
   SocialOAuthFlow,
-  SocialPublishJobStatusResponse,
   SocialPublishResponse,
   SocialPublishablePlatform,
   SocialStatusResponse,
@@ -80,7 +79,12 @@ export const socialAuthService = {
   async publishClipperExport(
     params: PublishClipperToSocialParams,
   ): Promise<SocialPublishResponse> {
-    if (params.platform === "facebook" || params.platform === "instagram" || params.platform === "threads") {
+    if (
+      params.platform === "facebook"
+      || params.platform === "instagram"
+      || params.platform === "threads"
+      || params.platform === "x"
+    ) {
       return publishClipperViaR2Staging({
         platform: params.platform,
         projectId: params.projectId,
@@ -92,84 +96,13 @@ export const socialAuthService = {
         title: params.title,
         description: params.description,
         privacyStatus: params.privacyStatus,
+        onJobCreated: params.onJobCreated,
         onUploadProgress: params.onUploadProgress,
         onUploadPhaseChange: params.onUploadPhaseChange,
       });
     }
 
-    if (params.platform === "x") {
-      return this.publishClipperToX(params);
-    }
-
     throw new Error(`${params.platform} uses a dedicated client-direct publish flow`);
-  },
-
-  async publishClipperToX(
-    params: PublishClipperToSocialParams,
-  ): Promise<SocialPublishResponse> {
-    const uploadSize = params.video.size || params.expectedFileSize || 0;
-    if (uploadSize < 1024) {
-      throw new Error("Video file is empty or too small to upload.");
-    }
-
-    const init = await apiClient.post<{
-      jobId: string;
-      accessToken: string;
-      expiresAt: string;
-    }>("/social/x/clipper/publish/init", {
-      projectId: params.projectId,
-      exportId: params.exportId,
-      connectionId: params.connectionId,
-      clipIndex: params.clipIndex,
-      formatId: params.formatId,
-      title: params.title,
-      description: params.description,
-      privacyStatus: params.privacyStatus,
-      fileName: params.video.name || "clip.mp4",
-      mimeType: params.video.type || "video/mp4",
-      fileSize: uploadSize,
-    });
-
-    const { jobId, accessToken } = init.data;
-
-    try {
-      const uploaded = await uploadVideoToX({
-        accessToken,
-        video: params.video,
-        title: params.title,
-        description: params.description,
-        onUploadProgress: (ratio) => {
-          params.onUploadProgress?.(ratio);
-          if (ratio >= 1) {
-            params.onUploadPhaseChange?.("publishing");
-          }
-        },
-      });
-
-      await apiClient.post(`/social/publish/${jobId}/complete`, {
-        externalId: uploaded.tweetId,
-        watchUrl: uploaded.watchUrl,
-      });
-
-      return {
-        jobId,
-        status: "published",
-        externalId: uploaded.tweetId,
-        watchUrl: uploaded.watchUrl,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "X upload failed";
-      await apiClient.post(`/social/publish/${jobId}/complete`, { error: message });
-      throw error;
-    }
-  },
-  async getPublishJobStatus(
-    jobId: string,
-  ): Promise<SocialPublishJobStatusResponse> {
-    const response = await apiClient.get<SocialPublishJobStatusResponse>(
-      `/social/publish/${jobId}`,
-    );
-    return response.data;
   },
 
   async getTikTokCreatorInfo(connectionId?: string): Promise<TikTokCreatorInfo> {
@@ -257,7 +190,7 @@ export const socialAuthService = {
       };
     }
 
-    const polled = await this.pollUntilTerminal(init.data.jobId, {
+    const polled = await pollPublishJob(init.data.jobId, {
       maxAttempts: 60,
       intervalMs: 3_000,
     });
@@ -270,22 +203,5 @@ export const socialAuthService = {
       watchUrl: polled.watchUrl ?? undefined,
       externalId: polled.externalId ?? undefined,
     };
-  },
-
-  async pollUntilTerminal(
-    jobId: string,
-    options?: { maxAttempts?: number; intervalMs?: number },
-  ): Promise<SocialPublishJobStatusResponse> {
-    const maxAttempts = options?.maxAttempts ?? 40;
-    const intervalMs = options?.intervalMs ?? 3000;
-    let last = await this.getPublishJobStatus(jobId);
-    for (let i = 0; i < maxAttempts; i++) {
-      if (last.status === "published" || last.status === "failed") {
-        return last;
-      }
-      await new Promise((r) => setTimeout(r, intervalMs));
-      last = await this.getPublishJobStatus(jobId);
-    }
-    return last;
   },
 };

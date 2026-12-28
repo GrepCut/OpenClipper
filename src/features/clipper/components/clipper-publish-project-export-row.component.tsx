@@ -7,6 +7,9 @@ import type { ClipperExportMapItem } from "../persistence/clipper-export-db-api.
 import { ClipperPublishMetadataIncompleteTag } from "./clipper-publish-metadata-incomplete-tag.component";
 import type { OwnerPublishConnectionResult } from "../shared/clipper-owner-channels.util";
 import { getOwnerPublishBlockedMessage } from "../shared/resolve-owner-publish-connection.util";
+import { useSocialStore } from "../../../stores/use-social-store.store";
+import { PlanRequiredOverlay } from "../../subscription/plan-required-overlay.component";
+import { canPublishTo } from "../../subscription/publishing-access.util";
 import { useClipperUi } from "../shared/use-clipper-ui.hook";
 import { ClipperPlatformIcon } from "./clipper-platform-icon.component";
 import { ClipperExportRevealButton } from "./clipper-export-reveal-button.component";
@@ -79,6 +82,8 @@ export function ClipperPublishProjectExportRow({
   onSelectExport,
 }: ClipperPublishProjectExportRowProps) {
   const { theme } = useClipperUi();
+  const socialPublishing = useSocialStore((state) => state.socialPublishing);
+  const xPublishing = useSocialStore((state) => state.xPublishing);
   const formatDef = getClipperFormatDef(item.formatId);
   const badgePlatforms = getBadgePlatformsForFormat(item.formatId);
   const targets = getMapPublishTargets(item.formatId);
@@ -155,17 +160,20 @@ export function ClipperPublishProjectExportRow({
             const inFlight =
               publishingKeys.has(publishKey) || isPlatformPublishInFlight(item, platform);
             const opening = publishLoadingExportId === publishKey;
+            const locked = !canPublishTo({ socialPublishing, xPublishing }, platform);
+            const ready = locked || (hasOwner && channelConnected);
             return (
-              <OutlinedActionButton
-                key={platform}
-                width="100%"
-                justifyContent="center"
-                loading={inFlight || opening}
-                onClick={() => onPublishExport(item, platform)}
-                disabled={!hasOwner || !canPublish || !channelConnected || inFlight || opening}
-              >
-                {inFlight ? `Publishing to ${label}…` : `Publish to ${label}`}
-              </OutlinedActionButton>
+              <PlanRequiredOverlay key={platform} locked={locked && !inFlight}>
+                <OutlinedActionButton
+                  width="100%"
+                  justifyContent="center"
+                  loading={inFlight || opening}
+                  onClick={() => onPublishExport(item, platform)}
+                  disabled={!canPublish || !ready || inFlight || opening}
+                >
+                  {inFlight ? `Publishing to ${label}…` : `Publish to ${label}`}
+                </OutlinedActionButton>
+              </PlanRequiredOverlay>
             );
           })}
 
@@ -181,7 +189,7 @@ export function ClipperPublishProjectExportRow({
             <>
               <ClipperExportRevealButton projectId={item.projectId} fileName={item.fileName} />
               <Text fontSize="xs" color={theme.text.muted} lineHeight="1.5" px={0.5}>
-                In-app publishing is available for TikTok and YouTube. Upload this file manually.
+                In-app publishing is not available for this format. Upload this file manually.
               </Text>
             </>
           ) : null}

@@ -19,7 +19,12 @@ import {
   type PublishSelection,
 } from "../shared/clipper-publish-graph.util";
 import type { ClipperFormatResult } from "../shared/state.util";
-import { mergePublishRecord } from "../shared/clipper-map-publish.util";
+import { selectOnlineUserId } from "../../../shared/auth/account-access.util";
+import { useAuthStore } from "../../../shared/stores/use-auth-store.store";
+import { isPlatformPublishInFlight, mergePublishRecord } from "../shared/clipper-map-publish.util";
+import { settlePendingPublish } from "../shared/clipper-social-publish-record.util";
+
+const PENDING_PUBLISH_CHECK_MS = 5_000;
 
 interface LoadExportsOptions {
   purge?: boolean;
@@ -193,6 +198,43 @@ export function useClipperPublishMap() {
     },
     [],
   );
+
+  const isOnline = useAuthStore((state) => selectOnlineUserId(state) !== null);
+  const pendingJobIds = items
+    .flatMap((item) => item.publishes)
+    .flatMap((record) => (record.status === "pending" && record.jobId ? [record.jobId] : []))
+    .sort()
+    .join(",");
+
+  // Every pending job is checked once, so one left by an earlier run still gets closed.
+  // Only fresh jobs are followed, because an abandoned upload may stay open on the server.
+  useEffect(() => {
+    if (!isOnline || !pendingJobIds) return;
+    let checking = false;
+    const check = async (records: ClipperExportPublishRecord[]) => {
+      if (checking) return;
+      checking = true;
+      await Promise.allSettled(
+        records.map((record) =>
+          settlePendingPublish(record, (settled) =>
+            updateItemPublishStatus(settled.exportId, settled),
+          ),
+        ),
+      );
+      checking = false;
+    };
+    void check(itemsRef.current.flatMap((item) => item.publishes));
+    const timer = setInterval(() => {
+      const fresh = itemsRef.current.flatMap((item) =>
+        item.publishes.filter(
+          (record) => record.jobId && isPlatformPublishInFlight(item, record.platform),
+        ),
+      );
+      if (fresh.length === 0) clearInterval(timer);
+      else void check(fresh);
+    }, PENDING_PUBLISH_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [isOnline, pendingJobIds, updateItemPublishStatus]);
 
   return {
     items,

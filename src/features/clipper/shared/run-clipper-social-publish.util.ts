@@ -5,6 +5,7 @@ import {
   type SocialPublishablePlatform,
   type TikTokCreatorInfo,
 } from "../../../services/social-auth.service";
+import { pollPublishJob } from "../../../services/poll-publish-job.util";
 import type { TikTokPostOptions } from "../../../services/types/social-auth.types";
 import { youtubeAuthService } from "../../../services/youtube-auth.service";
 import { getPreciseVideoDuration } from "../lib/media/get-precise-video-duration.util";
@@ -34,6 +35,7 @@ export async function runClipperSocialPublish(params: {
   expectedFileSize?: number;
   tiktokCreator: TikTokCreatorInfo | null;
   tiktokOptions?: Omit<TikTokPostOptions, "caption" | "durationSeconds">;
+  onJobCreated: (jobId: string) => Promise<void>;
   onUploadProgress: (ratio: number) => void;
   onUploadPhaseChange: (phase: SocialPublishUploadPhase) => void;
 }): Promise<SocialPublishRunResult> {
@@ -52,6 +54,7 @@ export async function runClipperSocialPublish(params: {
     expectedFileSize,
     tiktokCreator,
     tiktokOptions,
+    onJobCreated,
     onUploadProgress,
     onUploadPhaseChange,
   } = params;
@@ -121,13 +124,14 @@ export async function runClipperSocialPublish(params: {
     description: description || undefined,
     privacyStatus,
     expectedFileSize,
+    onJobCreated,
     onUploadProgress,
     onUploadPhaseChange,
   });
 
   if (response.status === "processing") {
     onUploadPhaseChange("publishing");
-    const polled = await socialAuthService.pollUntilTerminal(response.jobId);
+    const polled = await pollPublishJob(response.jobId);
     response = {
       jobId: polled.id,
       status: polled.status,

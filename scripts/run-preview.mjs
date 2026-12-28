@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
@@ -24,15 +24,15 @@ async function runBinary() {
     process.exit(1);
   }
 
+  // The app outlives this script, so its output must not go to pipes owned by it.
+  const logPath = resolve("src-tauri", targetDir, "release", "preview.log");
+  const logFd = openLog(logPath);
+  const output = logFd ?? "ignore";
   const child = spawn(exe, [], {
     detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", output, output],
   });
-
-  let stderr = "";
-  child.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
+  if (logFd !== null) closeSync(logFd);
 
   await new Promise((resolveDelay) => setTimeout(resolveDelay, 2500));
 
@@ -40,16 +40,23 @@ async function runBinary() {
     console.error(
       `Open Clipper exited immediately (code ${child.exitCode ?? 1}).`,
     );
-    const message = stderr.trim();
+    const message = logFd === null ? "" : readFileSync(logPath, "utf8").trim();
     if (message) {
       console.error(message);
     }
     process.exit(child.exitCode ?? 1);
   }
 
-  child.stdout?.resume();
-  child.stdout?.unref();
-  child.stderr?.unref();
   child.unref();
   console.log(`Open Clipper started (${exe}).`);
+  if (logFd !== null) console.log(`Logs: ${logPath}`);
+}
+
+function openLog(path) {
+  try {
+    return openSync(path, "w");
+  } catch (error) {
+    console.warn(`Could not open ${path}, starting without logs: ${error.message}`);
+    return null;
+  }
 }

@@ -3,7 +3,9 @@ import { socialAuthService } from "../services/social-auth.service";
 import type {
   SocialConnectionSummary,
   SocialPublishablePlatform,
+  SocialPublishingAccess,
   SocialStatusResponse,
+  XPublishingAccess,
 } from "../services/types/social-auth.types";
 
 const SOCIAL_STATUS_PLATFORMS: SocialPublishablePlatform[] = [
@@ -23,6 +25,9 @@ type PlatformState = {
 
 type SocialStore = {
   platforms: Record<SocialPublishablePlatform, PlatformState>;
+  /** Null until the first status response, like `xPublishing`. */
+  socialPublishing: SocialPublishingAccess | null;
+  xPublishing: XPublishingAccess | null;
   /** Single-platform refresh, for reconnect flows. Whole-app hydration goes through
    *  `refreshAllIntegrations()`, which also hydrates the YouTube store. */
   refreshStatus: (platform: SocialPublishablePlatform) => Promise<void>;
@@ -30,6 +35,7 @@ type SocialStore = {
   endCheckAll: () => void;
   applyAll: (
     platforms: Record<SocialPublishablePlatform, SocialStatusResponse>,
+    access: { socialPublishing: SocialPublishingAccess; xPublishing: XPublishingAccess },
   ) => void;
   setConnections: (
     platform: SocialPublishablePlatform,
@@ -65,6 +71,8 @@ function statusToPlatformState(status: SocialStatusResponse): PlatformState {
 
 export const useSocialStore = create<SocialStore>((set, get) => ({
   platforms: INITIAL,
+  socialPublishing: null,
+  xPublishing: null,
 
   setConnections: (platform, connections) => {
     set((state) => ({
@@ -101,7 +109,7 @@ export const useSocialStore = create<SocialStore>((set, get) => ({
     });
   },
 
-  applyAll: (payload) => {
+  applyAll: (payload, { socialPublishing, xPublishing }) => {
     set((state) => {
       const platforms = { ...state.platforms };
       for (const platform of SOCIAL_STATUS_PLATFORMS) {
@@ -109,7 +117,7 @@ export const useSocialStore = create<SocialStore>((set, get) => ({
         if (!status) continue;
         platforms[platform] = statusToPlatformState(status);
       }
-      return { platforms };
+      return { platforms, socialPublishing, xPublishing };
     });
   },
 

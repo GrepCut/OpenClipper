@@ -13,7 +13,7 @@ export async function refreshAllIntegrations(): Promise<MetaTargetsResponse | nu
   try {
     const all = await socialAuthService.checkAllConnections();
     useYoutubeStore.getState().applyStatus(all.platforms.youtube);
-    useSocialStore.getState().applyAll(all.platforms);
+    useSocialStore.getState().applyAll(all.platforms, all);
     return all.metaTargets;
   } catch (error) {
     console.error("[Integrations] refreshAllIntegrations failed", error);

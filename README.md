@@ -25,7 +25,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat" alt="License: MIT" /></a>
 </p>
 
-Open Clipper is a free, open-source Windows desktop app for turning long videos from YouTube or local files into short, platform-ready clips. Transcribe with local Whisper or Parakeet or with a cloud provider, reframe around subjects and scene cuts, style captions, and export clips in batches. Publish directly to TikTok and YouTube, or export files for Instagram, Facebook, X, and other platforms.
+Open Clipper is a free, open-source Windows desktop app for turning long videos from YouTube or local files into short, platform-ready clips. Transcribe with local Whisper or Parakeet or with a cloud provider, reframe around subjects and scene cuts, style captions, and export clips in batches. Export files for any platform for free, or publish directly to TikTok, YouTube, and X with a paid plan.
 
 > [!TIP]
 > **Just want to use the app? Download the Windows installer.**
@@ -74,7 +74,7 @@ In the clip preview, click a word to jump to it, double-click it to correct it, 
 
 ### Batch render, one-click publish
 
-Queue clips across formats and track render progress. Connect your channels to publish directly to **TikTok** and **YouTube**. Export files in formats for **Instagram**, **Facebook**, **X**, and other platforms for manual upload.
+Queue clips across formats and track render progress. Connect your channels to publish directly to **TikTok**, **YouTube**, and **X** with a GrepCut Starter or Pro plan. Clipping and exporting stay free: export files in formats for **Instagram**, **Facebook**, and other platforms for manual upload.
 
 [render-queue.webm](https://github.com/user-attachments/assets/068b656b-4654-463c-b67d-78f7fc628900)
 

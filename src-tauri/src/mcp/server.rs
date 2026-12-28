@@ -408,10 +408,17 @@ mod tests {
         let youtube = mcp_export_or_not_found(Some(sample_record()), "export-1");
         assert!(youtube.is_ok());
 
-        let mut tiktok = sample_record();
-        tiktok.id = "export-tt".to_string();
-        tiktok.format_id = "tiktok".to_string();
-        assert!(mcp_export_or_not_found(Some(tiktok), "export-tt").is_ok());
+        for format_id in [
+            "tiktok",
+            "instagram",
+            "instagram-portrait",
+            "vertical-reels",
+            "twitter",
+        ] {
+            let mut record = sample_record();
+            record.format_id = format_id.to_string();
+            assert!(mcp_export_or_not_found(Some(record), "export-1").is_ok());
+        }
     }
 
     #[test]
@@ -421,18 +428,11 @@ mod tests {
             "Export not found: missing-id"
         );
 
-        for format_id in [
-            "instagram",
-            "instagram-portrait",
-            "vertical-reels",
-            "twitter",
-        ] {
-            let mut record = sample_record();
-            record.format_id = format_id.to_string();
-            assert_eq!(
-                mcp_export_or_not_found(Some(record), "export-1").unwrap_err(),
-                "Export not found: export-1"
-            );
-        }
+        let mut record = sample_record();
+        record.format_id = "unknown".to_string();
+        assert_eq!(
+            mcp_export_or_not_found(Some(record), "export-1").unwrap_err(),
+            "Export not found: export-1"
+        );
     }
 }

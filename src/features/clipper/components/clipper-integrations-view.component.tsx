@@ -20,23 +20,20 @@ import { useAuth } from "../../../shared/hooks/use-auth.hook";
 import { AppLoader } from "../../../shared/components/app-loader.component";
 import { useLocation, useNavigate } from "react-router-dom";
 import { rememberAuthReturnPath } from "../../../shared/auth/auth-return-path.util";
+import { blockedByPaywall, openPaywallForError } from "../../subscription/paywall.store";
+import { PlanRequiredOverlay } from "../../subscription/plan-required-overlay.component";
+import {
+  canPublishTo,
+  isComingSoonPlatform,
+  platformForOAuthFlow,
+} from "../../subscription/publishing-access.util";
+import { publishErrorMessage } from "../shared/clipper-social-publish-record.util";
 import { ClipperPlatformIcon } from "./clipper-platform-icon.component";
 
 const INTEGRATIONS_RETURN_PATH = "/clipper?tab=integrations";
 
-/**
- * Platforms parked until their Meta / X app review is redone. The UI for them is kept
- * intact on purpose — removing a flow from this Set fully restores that integration
- * (card stops being greyed out, connect works, and the Meta Page picker below opens again).
- */
-const COMING_SOON_OAUTH_FLOWS = new Set<SocialOAuthFlow>([
-  "meta",
-  "instagram",
-  "threads",
-  "x",
-]);
-
-const isComingSoonFlow = (flow: SocialOAuthFlow) => COMING_SOON_OAUTH_FLOWS.has(flow);
+const isComingSoonFlow = (flow: SocialOAuthFlow) =>
+  isComingSoonPlatform(platformForOAuthFlow(flow));
 
 interface PlatformIntegrationSectionProps {
   name: string;
@@ -49,6 +46,8 @@ interface PlatformIntegrationSectionProps {
   onDisconnect: (connectionId: string) => void;
   disconnectingConnectionId?: string | null;
   comingSoon?: boolean;
+  /** The plan lacks this platform, so connecting opens the plans. */
+  locked?: boolean;
 }
 
 function PlatformIntegrationSection({
@@ -62,6 +61,7 @@ function PlatformIntegrationSection({
   onDisconnect,
   disconnectingConnectionId,
   comingSoon = false,
+  locked = false,
 }: PlatformIntegrationSectionProps) {
   const { theme, mode } = useTheme();
   const rowBg = mode === "dark" ? theme.background.card : "gray.50";
@@ -109,14 +109,16 @@ function PlatformIntegrationSection({
                 Coming soon
               </Box>
             ) : null}
-            <OutlinedActionButton
-              loading={isConnecting}
-              onClick={onConnect}
-              whiteSpace="nowrap"
-              disabled={comingSoon}
-            >
-              Add account
-            </OutlinedActionButton>
+            <PlanRequiredOverlay locked={locked && !comingSoon}>
+              <OutlinedActionButton
+                loading={isConnecting}
+                onClick={onConnect}
+                whiteSpace="nowrap"
+                disabled={comingSoon}
+              >
+                Add account
+              </OutlinedActionButton>
+            </PlanRequiredOverlay>
           </HStack>
         </HStack>
 
@@ -190,6 +192,10 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
     refreshStatus: refreshYoutubeStatus,
   } = useYoutubeStore();
   const socialPlatforms = useSocialStore((s) => s.platforms);
+  const xPublishing = useSocialStore((s) => s.xPublishing);
+  const socialPublishing = useSocialStore((s) => s.socialPublishing);
+  const isLocked = (platform: SocialPublishablePlatform) =>
+    !canPublishTo({ socialPublishing, xPublishing }, platform);
 
   const [isYoutubeConnecting, setIsYoutubeConnecting] = useState(false);
   const [connectingFlow, setConnectingFlow] = useState<SocialOAuthFlow | null>(null);
@@ -219,11 +225,13 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
   }, [applyMetaTargets]);
 
   const handleConnectYoutube = useCallback(() => {
+    if (blockedByPaywall("youtube")) return;
     setIsYoutubeConnecting(true);
     void youtubeAuthService
       .redirectToYoutubeConnect(INTEGRATIONS_RETURN_PATH)
-      .catch(() => {
-        appToast.error("Could not open YouTube", "Please try again.");
+      .catch((error: unknown) => {
+        if (openPaywallForError(error, "youtube")) return;
+        appToast.error("Could not open YouTube", publishErrorMessage(error, "Please try again."));
       })
       .finally(() => {
         setIsYoutubeConnecting(false);
@@ -232,11 +240,14 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
 
   const handleConnectSocial = useCallback((flow: SocialOAuthFlow) => {
     if (isComingSoonFlow(flow)) return;
+    const platform = platformForOAuthFlow(flow);
+    if (blockedByPaywall(platform)) return;
     setConnectingFlow(flow);
     void socialAuthService
       .redirectToConnect(flow, INTEGRATIONS_RETURN_PATH)
-      .catch(() => {
-        appToast.error("Could not start connection", "Please try again.");
+      .catch((error: unknown) => {
+        if (openPaywallForError(error, platform)) return;
+        appToast.error("Could not start connection", publishErrorMessage(error, "Please try again."));
       })
       .finally(() => {
         setConnectingFlow(null);
@@ -333,6 +344,7 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
           isChecking={isYoutubeChecking}
           onConnect={handleConnectYoutube}
           isConnecting={isYoutubeConnecting}
+          locked={isLocked("youtube")}
           onDisconnect={handleDisconnectYoutube}
           disconnectingConnectionId={disconnectingConnectionId}
         />
@@ -344,8 +356,26 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
           isChecking={tt.isChecking}
           onConnect={() => handleConnectSocial("tiktok")}
           isConnecting={connectingFlow === "tiktok"}
+          locked={isLocked("tiktok")}
           onDisconnect={(connectionId) => handleDisconnectSocial("tiktok", connectionId)}
           disconnectingConnectionId={disconnectingConnectionId}
+        />
+        <PlatformIntegrationSection
+          name="X"
+          icon={<ClipperPlatformIcon platform="twitter" size={20} />}
+          subtitle={
+            xPublishing
+              ? `Each post costs ${xPublishing.creditsPerPost} AI credits.`
+              : undefined
+          }
+          connections={x.connections}
+          isChecking={x.isChecking}
+          onConnect={() => handleConnectSocial("x")}
+          isConnecting={connectingFlow === "x"}
+          onDisconnect={(connectionId) => handleDisconnectSocial("x", connectionId)}
+          disconnectingConnectionId={disconnectingConnectionId}
+          comingSoon={isComingSoonFlow("x")}
+          locked={isLocked("x")}
         />
         <PlatformIntegrationSection
           name="Facebook"
@@ -357,7 +387,7 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
           isConnecting={connectingFlow === "meta"}
           onDisconnect={(connectionId) => handleDisconnectSocial("facebook", connectionId)}
           disconnectingConnectionId={disconnectingConnectionId}
-          comingSoon
+          comingSoon={isComingSoonFlow("meta")}
         />
         <PlatformIntegrationSection
           name="Instagram"
@@ -369,7 +399,7 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
           isConnecting={connectingFlow === "instagram"}
           onDisconnect={(connectionId) => handleDisconnectSocial("instagram", connectionId)}
           disconnectingConnectionId={disconnectingConnectionId}
-          comingSoon
+          comingSoon={isComingSoonFlow("instagram")}
         />
         <PlatformIntegrationSection
           name="Threads"
@@ -381,18 +411,7 @@ const AuthenticatedClipperIntegrationsView: React.FC = () => {
           isConnecting={connectingFlow === "threads"}
           onDisconnect={(connectionId) => handleDisconnectSocial("threads", connectionId)}
           disconnectingConnectionId={disconnectingConnectionId}
-          comingSoon
-        />
-        <PlatformIntegrationSection
-          name="X"
-          icon={<ClipperPlatformIcon platform="twitter" size={20} />}
-          connections={x.connections}
-          isChecking={x.isChecking}
-          onConnect={() => handleConnectSocial("x")}
-          isConnecting={connectingFlow === "x"}
-          onDisconnect={(connectionId) => handleDisconnectSocial("x", connectionId)}
-          disconnectingConnectionId={disconnectingConnectionId}
-          comingSoon
+          comingSoon={isComingSoonFlow("threads")}
         />
       </VStack>
 

@@ -300,6 +300,7 @@ mod tests {
             sample_item("igp", "instagram-portrait", "2026-01-10T00:00:00Z", "", false, "[0:00] f"),
             sample_item("reels", "vertical-reels", "2026-01-11T00:00:00Z", "", false, "[0:00] g"),
             sample_item("x", "twitter", "2026-01-12T00:00:00Z", "", false, "[0:00] h"),
+            sample_item("unk", "unknown", "2026-01-13T00:00:00Z", "", false, "[0:00] i"),
         ];
 
         let params = ListExportsParams {
@@ -313,7 +314,7 @@ mod tests {
 
         let response = list_exports_response(items, &params);
         let ids: Vec<&str> = response.items.iter().map(|item| item.export_id.as_str()).collect();
-        assert_eq!(response.total, 4);
-        assert_eq!(ids, vec!["yt", "tt", "vs", "ys"]);
+        assert_eq!(response.total, 8);
+        assert_eq!(ids, vec!["x", "reels", "igp", "ig", "yt", "tt", "vs", "ys"]);
     }
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "active": {
-    "windows-x86_64": "26.11.7",
+    "windows-x86_64": "26.12.2",
     "darwin-aarch64": "26.11.6"
   },
   "releases": [
@@ -600,6 +600,52 @@
           "name": "Open Clipper_26.11.6_aarch64.app.tar.gz.sig",
           "size": 412,
           "sha256": "11f321d22a4582b32826baff5156e8665d3915a7c6165356a5a5c200afb24136"
+        }
+      ]
+    },
+    {
+      "version": "26.12.1",
+      "platform": "windows-x86_64",
+      "promotedAt": "2026-12-26T13:25:13Z",
+      "pubDate": "2026-12-26T13:25:13Z",
+      "baseUrl": "https://updates.openclipper.grepcut.com",
+      "notes": "Open Clipper desktop release",
+      "previousActiveVersion": "26.11.7",
+      "manifestPath": "r2_mirror/windows/x86_64/latest.json",
+      "releasePath": "r2_mirror/windows/x86_64/releases/26.12.1",
+      "files": [
+        {
+          "name": "Open Clipper_26.12.1_x64-setup.exe",
+          "size": 144288353,
+          "sha256": "f43bcc8e719ce2e2db886e17697dcdd40a836b2673f871d4a920fd19564066c6"
+        },
+        {
+          "name": "Open Clipper_26.12.1_x64-setup.exe.sig",
+          "size": 428,
+          "sha256": "adfadbfd04a34f6aa0b46653f142a84ef376a32e8146888ede38a02182a57611"
+        }
+      ]
+    },
+    {
+      "version": "26.12.2",
+      "platform": "windows-x86_64",
+      "promotedAt": "2026-12-26T16:06:02Z",
+      "pubDate": "2026-12-26T16:06:02Z",
+      "baseUrl": "https://updates.openclipper.grepcut.com",
+      "notes": "Open Clipper desktop release",
+      "previousActiveVersion": "26.12.1",
+      "manifestPath": "r2_mirror/windows/x86_64/latest.json",
+      "releasePath": "r2_mirror/windows/x86_64/releases/26.12.2",
+      "files": [
+        {
+          "name": "Open Clipper_26.12.2_x64-setup.exe",
+          "size": 144292373,
+          "sha256": "e090407d1c4a3d04400fa5928c3a33ec67dc268d2079027e75953205f6ef9296"
+        },
+        {
+          "name": "Open Clipper_26.12.2_x64-setup.exe.sig",
+          "size": 428,
+          "sha256": "109cb72a18a138aec171c275e8323ac3d6895c903d066eeb33b25ae4e73fe59a"
         }
       ]
     }

@@ -7,9 +7,11 @@ import {
   type SocialPrivacyStatus,
   type SocialPublishablePlatform,
 } from "../../../services/social-auth.service";
+import { useSocialStore } from "../../../stores/use-social-store.store";
 import { appToast } from "../../../shared/utils/toast.service";
 import { resolveClipperExportUploadFile } from "../persistence/resolve-export-upload-file.util";
 import {
+  conflictingPublishJob,
   isAlreadyPublishedConflict,
   isDuplicatePublishConflict,
   isYoutubeReauthRequired,
@@ -24,6 +26,7 @@ import {
 } from "../shared/run-clipper-social-publish.util";
 import type { ClipperExportPublishRecord } from "../persistence/clipper-export-db-api.util";
 import { PLATFORM_LABELS } from "./clipper-social-publish-dialog.constants";
+import { blockedByPaywall, openPaywallForError } from "../../subscription/paywall.store";
 import { usePublishUploadStallWarning } from "./use-publish-upload-stall-warning.hook";
 import { useClipperTikTokPublishForm } from "./use-clipper-tiktok-publish-form.hook";
 
@@ -35,6 +38,7 @@ export function useClipperSocialPublish({
   accountConnections,
   requestedPlatform,
   projectId,
+  onClose,
   onRequestConnect,
   onPublishComplete,
   onPublishStart,
@@ -47,6 +51,7 @@ export function useClipperSocialPublish({
   accountConnections: SocialConnectionSummary[];
   requestedPlatform?: SocialPublishablePlatform;
   projectId: string;
+  onClose: () => void;
   onRequestConnect: (platform: SocialPublishablePlatform) => void;
   onPublishComplete?: (record: ClipperExportPublishRecord) => void;
   onPublishStart?: () => void;
@@ -76,6 +81,8 @@ export function useClipperSocialPublish({
   const platformLabel = PLATFORM_LABELS[platform];
   const isTikTok = platform === "tiktok";
   const isYoutube = platform === "youtube";
+  const xPublishing = useSocialStore((s) => s.xPublishing);
+  const xAccess = platform === "x" ? xPublishing : null;
   const usesPublishModals = isYoutube || isTikTok;
   const activeConnectionId = selectedConnectionId ?? accountConnections[0]?.id ?? null;
   const tiktok = useClipperTikTokPublishForm({
@@ -120,6 +127,7 @@ export function useClipperSocialPublish({
 
   const handlePublish = async () => {
     if (publishLockRef.current || isPublishing || !result || !title.trim()) return;
+    if (blockedByPaywall(platform)) return;
     if (!defaultConnected) {
       onRequestConnect(platform);
       return;
@@ -145,6 +153,7 @@ export function useClipperSocialPublish({
     setUploadProgress(0);
     setUploadPhase("preparing");
     onPublishStart?.();
+    let jobId: string | undefined;
 
     try {
       await persistPublishRecord(
@@ -197,6 +206,13 @@ export function useClipperSocialPublish({
               musicUsageConfirmed: tiktok.musicUsageConfirmed,
             }
           : undefined,
+        onJobCreated: async (createdJobId) => {
+          jobId = createdJobId;
+          await persistPublishRecord(
+            { exportId: result.id, platform, status: "pending", jobId },
+            onPublishComplete,
+          );
+        },
         onUploadProgress: (ratio) => {
           if (publishGenerationRef.current !== generation) return;
           setUploadProgress(ratio);
@@ -231,30 +247,40 @@ export function useClipperSocialPublish({
 
       if (response.status === "processing") {
         appToast.success("Processing", `${platformLabel} is finishing your post. We'll update when it's ready.`);
+        onClose();
         return;
       }
 
       appToast.success("Published", `Your clip is now on ${platformLabel}.`);
+      onClose();
     } catch (error: unknown) {
       if (publishGenerationRef.current !== generation) return;
       onPublishError?.();
       const message = publishErrorMessage(error, `${platformLabel} upload failed`);
 
       if (isDuplicatePublishConflict(error)) {
+        const conflict = conflictingPublishJob(error);
+        jobId = conflict.jobId ?? jobId;
         if (isAlreadyPublishedConflict(message)) {
           await persistPublishRecord(
-            { exportId: result.id, platform, status: "succeeded" },
+            { ...conflict, exportId: result.id, platform, status: "succeeded", jobId },
             onPublishComplete,
           );
           appToast.info("Already published", message);
+          onClose();
           return;
         }
+        await persistPublishRecord(
+          { exportId: result.id, platform, status: "pending", jobId },
+          onPublishComplete,
+        );
         appToast.info("Publishing in progress", message);
+        onClose();
         return;
       }
 
       await persistPublishRecord(
-        { exportId: result.id, platform, status: "failed", errorMessage: message },
+        { exportId: result.id, platform, status: "failed", jobId, errorMessage: message },
         onPublishComplete,
       );
       if (isYoutube && isYoutubeReauthRequired(error, message)) {
@@ -262,6 +288,7 @@ export function useClipperSocialPublish({
         onRequestConnect("youtube");
         return;
       }
+      if (openPaywallForError(error, platform)) return;
       appToast.error("Publish failed", message);
     } finally {
       if (publishGenerationRef.current === generation) {
@@ -276,6 +303,7 @@ export function useClipperSocialPublish({
     platformLabel,
     isTikTok,
     isYoutube,
+    xAccess,
     usesPublishModals,
     title,
     setTitle,
@@ -293,7 +321,11 @@ export function useClipperSocialPublish({
     watchUrl,
     ...tiktok,
     handlePublish,
-    submitDisabled: isPublishing || !result || !title.trim() || (isTikTok && !tiktok.tiktokReady),
+    submitDisabled:
+      isPublishing
+      || !result
+      || !title.trim()
+      || (isTikTok && !tiktok.tiktokReady),
   };
 }
 

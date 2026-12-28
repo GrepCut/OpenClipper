@@ -1,4 +1,5 @@
 import { useAuthStore } from "../stores/use-auth-store.store";
+import type { AuthState } from "../types/auth.types";
 
 export type AccountState = "checking" | "guest" | "authenticated";
 
@@ -18,9 +19,18 @@ export function accountState(): AccountState {
   return user && isAuthenticated ? "authenticated" : "guest";
 }
 
+/** Id of the account that can reach the API; null for guests and offline sessions. */
+export function selectOnlineUserId({
+  user,
+  token,
+  isAuthenticated,
+  sessionMode,
+}: AuthState): string | null {
+  return user && token && isAuthenticated && sessionMode === "online" ? user.id : null;
+}
+
 export function hasOnlineAccountAccess(): boolean {
-  const { user, token, isAuthenticated, sessionMode } = useAuthStore.getState();
-  return Boolean(user && token && isAuthenticated && sessionMode === "online");
+  return selectOnlineUserId(useAuthStore.getState()) !== null;
 }
 
 export function requireOnlineAccount(): void {

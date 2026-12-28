@@ -3,6 +3,11 @@ import { isTauri } from "./platform.util";
 export const AUTH_SESSION_KEY = "openclipper_has_session";
 export const DESKTOP_REFRESH_TOKEN_KEY = "openclipper_desktop_refresh_token";
 export const DESKTOP_DEEP_LINK_SCHEME = "openclipper";
+/** Route of the link that the web checkout opens after a payment; it refreshes the plan and never navigates. */
+export const DESKTOP_BILLING_UPDATED_ROUTE = "/billing/updated";
+/** Route of the link that only brings the app back to the front. */
+export const DESKTOP_BILLING_RETURN_ROUTE = "/billing/return";
+const DESKTOP_HANDLED_LINK_PREFIX = "openclipper_desktop_link_handled:";
 const DESKTOP_EXCHANGED_TICKET_PREFIX = "openclipper_desktop_ticket_exchanged:";
 
 type DeepLinkHandler = (urls: string[]) => void;
@@ -38,6 +43,14 @@ export const hasDesktopTicketBeenExchanged = (ticket: string): boolean => {
 
 export const markDesktopTicketAsExchanged = (ticket: string): void => {
   sessionStorage.setItem(`${DESKTOP_EXCHANGED_TICKET_PREFIX}${ticket}`, "true");
+};
+
+/** True only for the first caller, also after the window reloads and the system replays the link. */
+export const claimDesktopDeepLink = (url: string): boolean => {
+  const key = `${DESKTOP_HANDLED_LINK_PREFIX}${url}`;
+  if (sessionStorage.getItem(key) === "true") return false;
+  sessionStorage.setItem(key, "true");
+  return true;
 };
 
 export const isDesktopAuthSessionAvailable = (): boolean =>
@@ -124,7 +137,11 @@ export const parseDesktopDeepLink = (
     }
 
     const route = `/${url.hostname}${url.pathname}`.replace(/\/{2,}/g, "/");
-    if (!route.startsWith("/oauth/")) {
+    if (
+      !route.startsWith("/oauth/") &&
+      route !== DESKTOP_BILLING_UPDATED_ROUTE &&
+      route !== DESKTOP_BILLING_RETURN_ROUTE
+    ) {
       return null;
     }
 

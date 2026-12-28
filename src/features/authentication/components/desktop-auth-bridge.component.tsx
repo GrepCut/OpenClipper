@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+  claimDesktopDeepLink,
+  DESKTOP_BILLING_UPDATED_ROUTE,
   getCurrentDesktopDeepLinks,
   listenToDesktopDeepLinks,
   parseDesktopDeepLink,
 } from "../../../shared/utils/desktop-auth.util";
+import { useCheckoutStore } from "../../subscription/checkout.store";
 import { isTauri } from "../../../shared/utils/platform.util";
 
 const handledDeepLinks = new Set<string>();
@@ -21,6 +24,14 @@ const navigateToDeepLink = (
 
     const parsed = parseDesktopDeepLink(url);
     if (!parsed) {
+      continue;
+    }
+
+    if (parsed.route.startsWith("/billing/")) {
+      handledDeepLinks.add(url);
+      if (parsed.route === DESKTOP_BILLING_UPDATED_ROUTE && claimDesktopDeepLink(url)) {
+        useCheckoutStore.getState().confirm(new URLSearchParams(parsed.search).get("txn"));
+      }
       continue;
     }
 

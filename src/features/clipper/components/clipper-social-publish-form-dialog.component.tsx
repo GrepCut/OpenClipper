@@ -203,6 +203,14 @@ export function ClipperSocialPublishFormDialog({
           </>
         ) : null}
 
+        {publish.xAccess ? (
+          <Text fontSize="xs" color={theme.text.muted}>
+            {publish.xAccess.allowed
+              ? `This post costs ${publish.xAccess.creditsPerPost} AI credits, returned if publishing fails. Posts to X are public, up to 280 characters, and cannot contain links.`
+              : "Publishing to X is available in the Starter and Pro plans."}
+          </Text>
+        ) : null}
+
         {publish.isTikTok ? (
           <ClipperSocialPublishTikTokForm
             result={result}

@@ -16,8 +16,14 @@ import { OutlinedActionButton } from "./shared/components/buttons/outlined-actio
 import { DesktopAuthBridge } from "./features/authentication/components/desktop-auth-bridge.component";
 import { isTauri } from "./shared/utils/platform.util";
 import { ensureTauriFrontendSession } from "./shared/utils/tauri-native-jobs.util";
+import { CheckoutDialog } from "./features/subscription/checkout-dialog.component";
 import { AppUpdateInitializer } from "./features/settings/app-update-initializer.component";
 
+const PricingModal = lazy(() =>
+  import("./features/subscription/pricing-modal.component").then((m) => ({
+    default: m.PricingModal,
+  })),
+);
 const AuthPage = lazy(() =>
   import("./features/authentication/components/auth-page.component").then((m) => ({
     default: m.AuthPage,
@@ -200,6 +206,10 @@ function AppContent() {
         <AuthInitializer>
           <AppRoutes />
         </AuthInitializer>
+        <Suspense fallback={null}>
+          <PricingModal />
+        </Suspense>
+        <CheckoutDialog />
       </div>
     </div>
   );

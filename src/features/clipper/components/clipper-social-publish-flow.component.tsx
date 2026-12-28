@@ -29,6 +29,7 @@ export function ClipperSocialPublishDialog({
     accountConnections,
     requestedPlatform,
     projectId,
+    onClose,
     onRequestConnect,
     onPublishComplete,
     onPublishStart,

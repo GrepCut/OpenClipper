@@ -3,6 +3,7 @@ import { useTheme } from "../../../theme";
 import { SecondaryMainTitle } from "../../../shared/fonts/secondary-main-title.font";
 import { TranscriptionSection } from "./settings/transcription-section.component";
 import { FillMetadataAgentPromptSection } from "./settings/fill-metadata-agent-prompt-section.component";
+import { PlanSection } from "../../subscription/plan-section.component";
 import { AppUpdateCard } from "../../settings/app-update-card.component";
 import { DeleteAccountSection } from "../../settings/delete-account-section.component";
 
@@ -24,6 +25,7 @@ export function ClipperHomeSettingsView() {
         </Text>
       </VStack>
 
+      <PlanSection />
       <AppUpdateCard />
       <TranscriptionSection variant="flat" />
       <FillMetadataAgentPromptSection />

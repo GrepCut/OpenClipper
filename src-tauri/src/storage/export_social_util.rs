@@ -34,17 +34,20 @@ pub fn format_platform(format_id: &str) -> &'static str {
 }
 
 /// Platforms the publish map can post to in-app. Empty means folder-only.
+/// Mirrors `getMapPublishTargets` in `src/features/clipper/shared/clipper-map-publish.util.ts`,
+/// which leaves out the platforms that are still coming soon.
 pub fn map_in_app_publish_targets(format_id: &str) -> &'static [&'static str] {
     match format_id {
         "vertical-short" | "tiktok" | "youtube-shorts" => &["tiktok", "youtube"],
         "youtube" => &["youtube"],
+        "twitter" => &["x"],
         _ => &[],
     }
 }
 
-/// MCP list/get/patch only see in-app publish formats (TikTok / YouTube).
+/// MCP list/get/patch see every known format, also the ones uploaded manually.
 pub fn mcp_export_visible(format_id: &str) -> bool {
-    !map_in_app_publish_targets(format_id).is_empty()
+    format_platform(format_id) != "unknown"
 }
 
 pub fn format_label(format_id: &str) -> &'static str {
@@ -206,21 +209,23 @@ mod tests {
             &["tiktok", "youtube"]
         );
         assert_eq!(map_in_app_publish_targets("youtube"), &["youtube"]);
+        assert!(map_in_app_publish_targets("instagram").is_empty());
         assert!(map_in_app_publish_targets("vertical-reels").is_empty());
         assert!(map_in_app_publish_targets("instagram-portrait").is_empty());
-        assert!(map_in_app_publish_targets("twitter").is_empty());
+        assert_eq!(map_in_app_publish_targets("twitter"), &["x"]);
+        assert!(map_in_app_publish_targets("unknown").is_empty());
     }
 
     #[test]
-    fn mcp_export_visible_matches_in_app_publish_targets() {
+    fn mcp_export_visible_for_every_known_format() {
         assert!(mcp_export_visible("youtube"));
         assert!(mcp_export_visible("tiktok"));
         assert!(mcp_export_visible("vertical-short"));
         assert!(mcp_export_visible("youtube-shorts"));
-        assert!(!mcp_export_visible("instagram"));
-        assert!(!mcp_export_visible("instagram-portrait"));
-        assert!(!mcp_export_visible("vertical-reels"));
-        assert!(!mcp_export_visible("twitter"));
+        assert!(mcp_export_visible("instagram"));
+        assert!(mcp_export_visible("instagram-portrait"));
+        assert!(mcp_export_visible("vertical-reels"));
+        assert!(mcp_export_visible("twitter"));
         assert!(!mcp_export_visible("unknown"));
     }
 }

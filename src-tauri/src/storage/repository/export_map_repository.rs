@@ -148,3 +148,34 @@ fn export_is_map_published(format_id: &str, publishes: &[ClipperExportPublishRec
                 .any(|row| row.platform == *platform && row.status == "succeeded")
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn publish(platform: &str, status: &str) -> ClipperExportPublishRecord {
+        ClipperExportPublishRecord {
+            id: platform.to_string(),
+            export_id: "export-1".to_string(),
+            platform: platform.to_string(),
+            status: status.to_string(),
+            job_id: None,
+            external_id: None,
+            watch_url: None,
+            error_message: None,
+            published_at: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn export_is_published_once_every_available_target_succeeded() {
+        let youtube = publish("youtube", "succeeded");
+        assert!(export_is_map_published("youtube", &[youtube.clone()]));
+        assert!(!export_is_map_published("vertical-short", &[youtube]));
+        assert!(export_is_map_published("twitter", &[publish("x", "succeeded")]));
+        assert!(!export_is_map_published("twitter", &[publish("x", "pending")]));
+        assert!(!export_is_map_published("instagram", &[]));
+    }
+}

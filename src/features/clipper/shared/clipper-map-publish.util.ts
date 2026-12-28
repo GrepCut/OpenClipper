@@ -4,22 +4,17 @@ import type {
   ClipperExportPublishRecord,
 } from "../persistence/clipper-export-db-api.util";
 import { PLATFORM_LABELS } from "../components/clipper-social-publish-dialog.constants";
+import { isComingSoonPlatform } from "../../subscription/publishing-access.util";
 import { getPublishTargetsForFormat } from "./formats.util";
 
-export const MAP_IN_APP_PUBLISH_PLATFORMS: readonly SocialPublishablePlatform[] = [
-  "tiktok",
-  "youtube",
-];
-
-const MAP_IN_APP_PUBLISH_PLATFORM_SET = new Set<string>(MAP_IN_APP_PUBLISH_PLATFORMS);
 const mapPublishTargetsByFormat = new Map<string, readonly SocialPublishablePlatform[]>();
 
 /** In-app publish targets for a format; empty means folder-only. Memoized per format id. */
 export function getMapPublishTargets(formatId: string): readonly SocialPublishablePlatform[] {
   let targets = mapPublishTargetsByFormat.get(formatId);
   if (!targets) {
-    targets = getPublishTargetsForFormat(formatId).filter((platform) =>
-      MAP_IN_APP_PUBLISH_PLATFORM_SET.has(platform),
+    targets = getPublishTargetsForFormat(formatId).filter(
+      (platform) => !isComingSoonPlatform(platform),
     );
     mapPublishTargetsByFormat.set(formatId, targets);
   }
@@ -30,7 +25,7 @@ export function isFolderOnlyFormat(formatId: string): boolean {
   return getMapPublishTargets(formatId).length === 0;
 }
 
-/** TikTok / YouTube first, folder-only platforms last, then clip index. */
+/** In-app publishable formats first, folder-only formats last, then clip index. */
 export function compareMapPublishExports(
   a: Pick<ClipperExportMapItem, "formatId" | "clipIndex" | "formatLabel">,
   b: Pick<ClipperExportMapItem, "formatId" | "clipIndex" | "formatLabel">,
@@ -91,7 +86,7 @@ export function areMapTargetsPublished(
   return targets.every((platform) => isPlatformPublished(item, platform));
 }
 
-/** Succeeded publishes on platforms outside the in-app targets (e.g. older Instagram / X posts). */
+/** Succeeded publishes on platforms outside the format's in-app targets. */
 export function succeededPublishesOutsideMapTargets(
   item: Pick<ClipperExportMapItem, "formatId" | "publishes">,
 ): ClipperExportPublishRecord[] {

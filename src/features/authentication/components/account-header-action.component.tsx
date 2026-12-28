@@ -7,6 +7,10 @@ import { UserAvatar } from "../../../shared/components/user-avatar.component";
 import { getUserDisplayName } from "../../../shared/utils/user-display.util";
 import { useTheme } from "../../../theme";
 import { clipperTheme } from "../../clipper/shared/theme.util";
+import { usePaywallStore } from "../../subscription/paywall.store";
+import { hasSubscription } from "../../subscription/plan-actions.util";
+import { PlanBadge } from "../../subscription/plan-badge.component";
+import { useCurrentPlan } from "../../subscription/use-current-plan.hook";
 import { LogoutConfirmModal } from "./logout-confirm-modal.component";
 
 export function AccountHeaderAction() {
@@ -14,6 +18,8 @@ export function AccountHeaderAction() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isAuthenticated, hasTriedInit, isLoggingOut } = useAuth();
+  const plan = useCurrentPlan();
+  const openPlans = usePaywallStore((state) => state.open);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
   useEffect(() => {
@@ -75,6 +81,27 @@ export function AccountHeaderAction() {
 
   return (
     <>
+      {plan && !hasSubscription(plan) ? (
+        <chakra.button
+          type="button"
+          flexShrink={0}
+          mr={1}
+          px={3}
+          py={1}
+          borderRadius="full"
+          fontSize="xs"
+          fontWeight="700"
+          color="white"
+          bg={clipperTheme.accent}
+          cursor="pointer"
+          data-no-drag=""
+          onClick={() => openPlans()}
+          _hover={{ filter: "brightness(1.08)" }}
+        >
+          Upgrade
+        </chakra.button>
+      ) : null}
+      {plan ? <PlanBadge info={plan} /> : null}
       <HStack
         gap={1.5}
         align="center"
