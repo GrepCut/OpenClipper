@@ -2,6 +2,9 @@ import * as Sentry from "@sentry/react";
 import type { ClipperQualityPreset, ClipperResolutionCap } from "../settings/settings.util";
 import { errorMessageOf, isDiskFullError } from "./disk-full-error.util";
 
+/** The part of the render that failed first. */
+export type RenderFailureSource = "video" | "audio" | "decoder" | "finalize";
+
 export interface RenderDiagnostics {
   stage?: "preflight" | "configure" | "encode" | "finalize";
   sourceKind?: "native-path" | "blob";
@@ -18,6 +21,49 @@ export interface RenderFailureDetails extends RenderDiagnostics {
   resolutionCap?: ClipperResolutionCap;
   requestedWidth?: number;
   requestedHeight?: number;
+  failureSource?: RenderFailureSource;
+  /** Video was encoded in software from the start. */
+  softwareEncoder?: boolean;
+  /** Set on a retry: the failure that made it necessary. */
+  firstError?: string;
+}
+
+export type RenderRecovery = "software-decoder" | "software-encoder" | "range-rebuilt";
+
+/** `Name: message` of an error. Codec errors carry no paths; do not pass file errors here. */
+export function describeCodecError(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+/** OS error code from a Tauri command failure, without the message: it contains the user's path. */
+export function osErrorCodeOf(error: unknown): number | null {
+  for (let current = error, depth = 0; current != null && depth < 5; depth++) {
+    const match = /\(os error (\d+)\)/.exec(errorMessageOf(current));
+    if (match) return Number(match[1]);
+    current = current instanceof Error ? current.cause : null;
+  }
+  return null;
+}
+
+/** A failure the user never saw. Kept visible as one grouped warning per kind of recovery. */
+export function reportRenderRecovery(
+  recovery: RenderRecovery,
+  details: RenderFailureDetails & { osErrorCode?: number | null } = {},
+): void {
+  try {
+    Sentry.captureMessage("Render recovered", {
+      level: "warning",
+      fingerprint: ["render-recovered", recovery, details.failureSource ?? "unknown"],
+      tags: {
+        feature: "clipper-render",
+        recovery,
+        ...(details.failureSource ? { failure_source: details.failureSource } : {}),
+      },
+      contexts: { render: { recovery, ...details } },
+    });
+  } catch {
+    // Telemetry must not interrupt a render that is otherwise succeeding.
+  }
 }
 
 export type RenderFailureReporter = (
@@ -60,8 +106,9 @@ export function createRenderFailureReporter(
           feature: "clipper-render",
           operation,
           ...(context.formatId ? { format: context.formatId } : {}),
+          ...(context.failureSource ? { failure_source: context.failureSource } : {}),
         },
-        contexts: { render: { operation, ...context } },
+        contexts: { render: { operation, ...context, osErrorCode: osErrorCodeOf(error) } },
       });
     } catch {
       // Telemetry must not replace the render error or interrupt export cleanup.

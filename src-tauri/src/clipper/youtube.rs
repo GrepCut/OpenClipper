@@ -175,6 +175,8 @@ pub(crate) struct Progress {
 pub(crate) struct ImportedVideo {
     pub(crate) file_path: String,
     pub(crate) file_name: String,
+    /// User-facing name of the folder the video was saved to.
+    pub(crate) folder_name: String,
 }
 
 struct ImportFiles(PathBuf);
@@ -350,6 +352,7 @@ async fn resolve(
 pub(crate) async fn import(
     work: &Path,
     destination: &Path,
+    folder_name: &str,
     id: &str,
     cancelled: &AtomicBool,
     progress: impl Fn(Progress),
@@ -434,6 +437,7 @@ pub(crate) async fn import(
             .file_name()
             .map_or_else(|| stem.clone(), |name| name.to_string_lossy().into_owned()),
         file_path: finished.to_string_lossy().into_owned(),
+        folder_name: folder_name.to_string(),
     })
 }
 

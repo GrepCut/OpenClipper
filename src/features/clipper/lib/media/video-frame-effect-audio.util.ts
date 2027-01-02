@@ -7,6 +7,7 @@ import {
   canEncodeAudio,
   type AudioEncodingConfig,
 } from "mediabunny";
+import { ensureSoftwareAacEncoder } from "../convert/aac-encoder.util";
 import {
   AAC_BITRATE,
   throwIfAborted,
@@ -56,12 +57,20 @@ export function exportAudioConfig(channels: number): AudioEncodingConfig {
 }
 
 export async function assertExportAudioSupported(channels: number): Promise<void> {
-  if (!await canEncodeAudio("aac", {
+  const canEncode = () => canEncodeAudio("aac", {
     bitrate: AAC_BITRATE, sampleRate: EXPORT_AUDIO_SAMPLE_RATE,
     numberOfChannels: channels === 1 ? 1 : 2,
-  })) {
-    throw new Error("This WebView cannot encode AAC at 48 kHz. Update the system WebView and retry. Your project is preserved.");
+  });
+  if (await canEncode()) return;
+  // Some systems (e.g. Windows without the Media Feature Pack) ship no AAC encoder at all.
+  let cause: unknown;
+  try {
+    await ensureSoftwareAacEncoder();
+    if (await canEncode()) return;
+  } catch (error) {
+    cause = error;
   }
+  throw new Error("This WebView cannot encode AAC at 48 kHz. Update the system WebView and retry. Your project is preserved.", { cause });
 }
 
 export async function processAudioTrack(

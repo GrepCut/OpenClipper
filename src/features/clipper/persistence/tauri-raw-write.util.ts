@@ -16,19 +16,33 @@ export function createTauriRawPositionalWritable(
   projectId: string,
   fileName: string,
 ): WritableStream<StreamTargetChunk> {
+  return createStoppableTauriWritable(command, projectId, fileName).writable;
+}
+
+/** Same stream plus `stop()`: refuses further writes and waits for the one in flight. */
+export function createStoppableTauriWritable(
+  command: RawPositionalWriteCommand,
+  projectId: string,
+  fileName: string,
+): { writable: WritableStream<StreamTargetChunk>; stop: () => Promise<void> } {
+  let stopped = false;
+  let inFlight: Promise<unknown> = Promise.resolve();
   let writeMs = 0;
   let bytes = 0;
-  return new WritableStream<StreamTargetChunk>({
+  const writable = new WritableStream<StreamTargetChunk>({
     async write(chunk) {
       if (chunk.data.length === 0) return;
+      if (stopped) throw new DOMException("The output file was discarded.", "AbortError");
       const startedAt = performance.now();
-      await invoke(command, chunk.data, {
+      const write = invoke(command, chunk.data, {
         headers: {
           "x-clipper-project-id": encodeURIComponent(projectId),
           "x-clipper-file-name": encodeURIComponent(fileName),
           "x-clipper-position": String(chunk.position),
         },
       });
+      inFlight = write.catch(() => {});
+      await write;
       writeMs += performance.now() - startedAt;
       bytes += chunk.data.length;
     },
@@ -36,4 +50,11 @@ export function createTauriRawPositionalWritable(
       clipperPerf("disk write", { fileName, bytes, writeMs: Math.round(writeMs) });
     },
   });
+  return {
+    writable,
+    async stop() {
+      stopped = true;
+      await inFlight;
+    },
+  };
 }

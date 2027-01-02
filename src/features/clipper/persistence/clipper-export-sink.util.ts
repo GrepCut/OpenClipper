@@ -4,7 +4,7 @@ import { resolveFilePlayableUrl } from "./tauri-media.util";
 import { isTauri } from "../../../shared/utils/platform.util";
 import { createFileSystemWriteProxy } from "../lib/convert/file-system-write-proxy.util";
 import { pathBackedClipperFile } from "../platform/native-source.util";
-import { createTauriRawPositionalWritable } from "./tauri-raw-write.util";
+import { createStoppableTauriWritable } from "./tauri-raw-write.util";
 import {
   CLIPPER_EXPORTS_SUBDIR,
   CLIPPER_WEB_DATA_SUBDIR,
@@ -81,9 +81,10 @@ async function createTauriExportSink(projectId: string, fileName: string): Promi
   await invoke<string>("ensure_clipper_project_exports_dir", { projectId });
   const relativePath = `${CLIPPER_EXPORTS_SUBDIR}/${fileName}`;
   let finalized = false;
+  const { writable, stop } = createStoppableTauriWritable("write_clipper_export_file_bytes_at", projectId, fileName);
 
   return {
-    writable: createTauriRawPositionalWritable("write_clipper_export_file_bytes_at", projectId, fileName),
+    writable,
     relativePath,
     fileName,
     async finalize(): Promise<ClipperDiskExport> {
@@ -103,6 +104,8 @@ async function createTauriExportSink(projectId: string, fileName: string): Promi
     },
     async abort(): Promise<void> {
       if (finalized) return;
+      // A late write would recreate the file, or corrupt a retry that reuses its name.
+      await stop();
       await invoke("remove_clipper_export_file", { projectId, fileName });
     },
   };

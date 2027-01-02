@@ -131,17 +131,13 @@ pub fn start_clipper_youtube_import(
                         "Could not open the project folder.",
                     )
                 })?;
-                let downloads = app
-                    .path()
-                    .download_dir()
-                    .ok()
-                    .filter(|path| fs::create_dir_all(path).is_ok())
-                    .ok_or(youtube::ImportError::new(
+                let (folder, folder_name) =
+                    import_destination(&app).ok_or(youtube::ImportError::new(
                         "downloads_directory",
                         "save",
-                        "Could not open the Downloads folder.",
+                        "Could not open the Downloads, Videos or Documents folder.",
                     ))?;
-                youtube::import(&work, &downloads, &id, &cancelled, |progress| {
+                youtube::import(&work, &folder, folder_name, &id, &cancelled, |progress| {
                     let _ = emitter.progress(&progress);
                 })
                 .await
@@ -164,6 +160,54 @@ pub fn start_clipper_youtube_import(
         });
         Ok(())
     }
+}
+
+/// Asks Windows to recreate a deleted Downloads folder; a plain lookup fails when it is missing.
+#[cfg(windows)]
+fn create_downloads_dir() -> windows::core::Result<PathBuf> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_CREATE},
+    };
+    // SAFETY: on success the shell returns a valid wide string that the caller must free.
+    unsafe {
+        let raw = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_CREATE, None)?;
+        let path = raw.to_hstring();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        Ok(PathBuf::from(path.to_os_string()))
+    }
+}
+
+/// Downloads, or the next usable user folder when Downloads points to an unavailable location.
+#[cfg(windows)]
+fn import_destination(app: &AppHandle) -> Option<(PathBuf, &'static str)> {
+    let paths = app.path();
+    let downloads = paths
+        .download_dir()
+        .map_err(|error| error.to_string())
+        .or_else(|_| create_downloads_dir().map_err(|error| error.to_string()));
+    let candidates = [
+        (downloads, "Downloads"),
+        (paths.video_dir().map_err(|e| e.to_string()), "Videos"),
+        (
+            paths
+                .document_dir()
+                .map(|path| path.join("OpenClipper").join("Downloads"))
+                .map_err(|e| e.to_string()),
+            "Documents\\OpenClipper\\Downloads",
+        ),
+    ];
+    for (path, name) in candidates {
+        match path.and_then(|path| {
+            fs::create_dir_all(&path)
+                .map(|()| path)
+                .map_err(|error| error.to_string())
+        }) {
+            Ok(path) => return Some((path, name)),
+            Err(error) => log::warn!("Cannot save the import to {name}: {error}"),
+        }
+    }
+    None
 }
 
 #[cfg(windows)]

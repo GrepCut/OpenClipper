@@ -1,3 +1,4 @@
+use crate::clipper::data::retry_transient_lock;
 use http_range_header::parse_range_header;
 use serde::Serialize;
 use std::{
@@ -34,14 +35,22 @@ pub struct RegisteredMediaSource {
 }
 
 fn register_canonical(path: &Path) -> Result<RegisteredMediaSource, String> {
-    let canonical = std::fs::canonicalize(path)
+    // The OS error code in these messages is what tells a deleted file from a locked one.
+    let canonical = retry_transient_lock(|| std::fs::canonicalize(path))
         .map_err(|error| format!("Cannot resolve media path '{}': {}", path.display(), error))?;
 
-    if !canonical.is_file() {
+    let metadata = retry_transient_lock(|| std::fs::metadata(&canonical)).map_err(|error| {
+        format!(
+            "Media file is inaccessible '{}': {}",
+            canonical.display(),
+            error
+        )
+    })?;
+    if !metadata.is_file() {
         return Err(format!("Media path is not a file: {}", canonical.display()));
     }
 
-    File::open(&canonical).map_err(|error| {
+    retry_transient_lock(|| File::open(&canonical)).map_err(|error| {
         format!(
             "Media file is inaccessible '{}': {}",
             canonical.display(),
@@ -62,7 +71,8 @@ fn register_canonical(path: &Path) -> Result<RegisteredMediaSource, String> {
     })
 }
 
-#[tauri::command]
+// Async: waiting out a file lock must not block the main thread.
+#[tauri::command(async)]
 pub fn register_media_source(
     path: String,
     bookmarks: tauri::State<'_, crate::infra::sandbox_bookmarks::SandboxBookmarkStore>,

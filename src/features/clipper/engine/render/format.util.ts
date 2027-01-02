@@ -9,7 +9,6 @@ import {
   StreamTarget,
   type StreamTargetChunk,
   VideoSample,
-  VideoSampleSink,
   VideoSampleSource,
 } from "mediabunny";
 import { createMediabunnyInput } from "../../lib/media/mediabunny-file-source.util";
@@ -39,7 +38,9 @@ import { applySeamFades, trimAudioSampleToWindow } from "../audio/windowed-sampl
 import { ensureCaptionFontsReady } from "../../lib/captions/caption-presets.util";
 import { ensureBrandingLogo } from "./branding-logo-cache.util";
 import { evenInt, videoFrameSourceRectBroken } from "../../lib/media/video-draw.util";
-import type { RenderDiagnostics } from "../../shared/render-failure-report.util";
+import type { RenderDiagnostics, RenderFailureSource } from "../../shared/render-failure-report.util";
+import { debugRenderFailure } from "../../shared/debug-render-failure.util";
+import { createResumableVideoDecoder } from "./resumable-video-samples.util";
 import { resolveClipperEncoderConfig } from "./encoder-config.util";
 import { exportAudioConfig, assertExportAudioSupported } from "../../lib/media/video-frame-effect-audio.util";
 
@@ -189,7 +190,7 @@ export interface ClipperFormatRenderTarget {
 
 export type ClipperFormatRenderOutcome =
   | { ok: true; result: RenderClipperResult }
-  | { ok: false; error: unknown };
+  | { ok: false; error: unknown; source?: RenderFailureSource };
 
 /** Encoder state for one export format fed from the shared decode loop. */
 interface FormatLane {
@@ -203,7 +204,9 @@ interface FormatLane {
   encodedFrames: number;
   drawMs: number;
   encodeWaitMs: number;
-  failure: { error: unknown } | null;
+  failure: { error: unknown; source?: RenderFailureSource } | null;
+  /** Settles once the output released its encoders and stopped writing. */
+  cancelled: Promise<void> | null;
 }
 
 /** Encodes one export format from a trimmed clip file (optionally one or more sub-windows of a longer range file). */
@@ -238,9 +241,16 @@ export async function renderClipperFormats(
   trimmedFile: File,
   targets: ClipperFormatRenderTarget[],
   render: ClipperFrameContext,
-  options: { signal?: AbortSignal; clipWindow?: ClipperClipWindow } = {},
+  options: {
+    signal?: AbortSignal;
+    clipWindow?: ClipperClipWindow;
+    /** Encode video in software from the start. */
+    preferSoftware?: boolean;
+    /** Decoding failed once and continued in software. */
+    onDecoderRecovered?: (error: unknown) => void;
+  } = {},
 ): Promise<ClipperFormatRenderOutcome[]> {
-  const { signal: parentSignal, clipWindow } = options;
+  const { signal: parentSignal, clipWindow, preferSoftware = false } = options;
   if (!clipWindow && targets.length > 1) {
     throw new Error("Rendering several formats at once requires a clip window.");
   }
@@ -261,10 +271,17 @@ export async function renderClipperFormats(
   const lanes: FormatLane[] = [];
   const configFailures = new Map<ClipperFormatRenderTarget, unknown>();
 
-  const failLane = (lane: FormatLane, error: unknown): void => {
+  const cancelLane = (lane: FormatLane): void => {
+    lane.cancelled ??= lane.output.cancel().catch(() => {});
+  };
+  const failLane = (lane: FormatLane, error: unknown, source?: RenderFailureSource): void => {
     if (lane.failure) return;
-    lane.failure = { error };
-    void lane.output.cancel().catch(() => {});
+    lane.failure = { error, source };
+    cancelLane(lane);
+  };
+  /** Encoder errors raised while the render is being torn down would hide what stopped it. */
+  const failEncoder = (lane: FormatLane, error: unknown, source: RenderFailureSource): void => {
+    if (!signal.aborted) failLane(lane, error, source);
   };
   const liveLanes = (): FormatLane[] => lanes.filter((lane) => !lane.failure);
 
@@ -301,7 +318,7 @@ export async function renderClipperFormats(
         const outputSize = resolveClipperOutputSize(target.formatDef, render.settings.formats.resolutionCap);
         const encoderConfig = await resolveClipperEncoderConfig(
           outputSize.width, outputSize.height,
-          resolveEncodeBitrate(outputSize, render.settings.formats.quality), signal,
+          resolveEncodeBitrate(outputSize, render.settings.formats.quality), signal, preferSoftware,
         );
         const outputTarget = target.outputSink
           ? new StreamTarget(target.outputSink, { chunked: true })
@@ -322,7 +339,7 @@ export async function renderClipperFormats(
         if (audio.audioSource) output.addAudioTrack(audio.audioSource);
         lanes.push({
           target, outputSize, output, outputTarget, videoSource, audioSource: audio.audioSource,
-          canvasCache: new FrameCanvasCache(), encodedFrames: 0, drawMs: 0, encodeWaitMs: 0, failure: null,
+          canvasCache: new FrameCanvasCache(), encodedFrames: 0, drawMs: 0, encodeWaitMs: 0, failure: null, cancelled: null,
         });
       } catch (error) {
         throwIfAborted(signal);
@@ -331,7 +348,7 @@ export async function renderClipperFormats(
     }
 
     const onAbort = () => {
-      for (const lane of lanes) void lane.output.cancel().catch(() => {});
+      for (const lane of lanes) cancelLane(lane);
     };
     signal.addEventListener("abort", onAbort, { once: true });
 
@@ -341,6 +358,11 @@ export async function renderClipperFormats(
     const skipCanvas = !croppedFramesBroken
       && !render.skipAutoReframing && !render.settings.captions.enabled && !hasBranding && !hasPartBadge;
     let decodeWaitMs = 0;
+    const debugFailure = debugRenderFailure();
+    const decoder = createResumableVideoDecoder(videoTrack, {
+      onRecovered: options.onDecoderRecovered,
+      failAfterSamples: debugFailure === "decoder" ? 45 : undefined,
+    });
 
     /** Throws the first lane error once no format is left to encode, which stops decoding. */
     const ensureLiveLanes = (): void => {
@@ -393,6 +415,9 @@ export async function renderClipperFormats(
         lane.drawMs += performance.now() - drawStartedAt;
         try {
           lane.target.onDiagnostics?.({ stage: "encode", sample: { width: outSample.codedWidth, height: outSample.codedHeight } });
+          if (debugFailure === "encoder" && !preferSoftware && lane.encodedFrames === 45) {
+            throw new DOMException("Encoding error. (debug)", "OperationError");
+          }
           const addStartedAt = performance.now();
           await lane.videoSource.add(outSample);
           lane.encodeWaitMs += performance.now() - addStartedAt;
@@ -415,7 +440,7 @@ export async function renderClipperFormats(
       try {
         await Promise.all(liveLanes().map((lane) =>
           encodeLane(lane, frame, sourceTimestamp, outputTimestamp, outputDuration)
-            .catch((error: unknown) => failLane(lane, error))));
+            .catch((error: unknown) => failEncoder(lane, error, "video"))));
       } finally {
         frame.close();
       }
@@ -435,11 +460,10 @@ export async function renderClipperFormats(
     };
 
     const processVideo = async (): Promise<void> => {
-      const sink = new VideoSampleSink(videoTrack);
       let waitStartedAt = performance.now();
 
       if (!clipWindow) {
-        for await (const sample of sink.samples()) {
+        for await (const sample of decoder.samples()) {
           decodeWaitMs += performance.now() - waitStartedAt;
           const t = sample.timestamp;
           try {
@@ -459,7 +483,7 @@ export async function renderClipperFormats(
       for (const segment of clipWindow.segments) {
         const { startSec: segStart, endSec: segEnd } = segment;
 
-        for await (const sample of sink.samples(segStart, segEnd)) {
+        for await (const sample of decoder.samples(segStart, segEnd)) {
           decodeWaitMs += performance.now() - waitStartedAt;
           if (signal.aborted) { sample.close(); throwIfAborted(signal); }
 
@@ -501,7 +525,8 @@ export async function renderClipperFormats(
     const audioFanout: AudioSampleFanout = {
       async add(sample) {
         await Promise.all(liveLanes().map((lane) =>
-          (lane.audioSource as AudioSampleSource).add(sample).catch((error: unknown) => failLane(lane, error))));
+          (lane.audioSource as AudioSampleSource).add(sample)
+            .catch((error: unknown) => failEncoder(lane, error, "audio"))));
         ensureLiveLanes();
       },
       close() {
@@ -538,8 +563,12 @@ export async function renderClipperFormats(
         const loopSec = (finalizeStartedAt - loopStartedAt) / 1000;
         await Promise.all(liveLanes().map(async (lane) => {
           lane.target.onDiagnostics?.({ stage: "finalize" });
-          try { await lane.output.finalize(); }
-          catch (error) { failLane(lane, error); }
+          try {
+            if (debugFailure === "finalize" && !preferSoftware) {
+              throw new DOMException("Flushing error. (debug)", "EncodingError");
+            }
+            await lane.output.finalize();
+          } catch (error) { failLane(lane, error, "finalize"); }
         }));
         const finalizeMs = Math.round(performance.now() - finalizeStartedAt);
         for (const lane of lanes) {
@@ -561,11 +590,15 @@ export async function renderClipperFormats(
       }
     } catch (error) {
       for (const lane of lanes) {
-        if (!lane.failure && lane.output.state !== "finalized") failLane(lane, error);
+        if (!lane.failure && lane.output.state !== "finalized") {
+          failLane(lane, error, decoder.failure?.error === error ? "decoder" : undefined);
+        }
       }
     } finally {
       signal.removeEventListener("abort", onAbort);
     }
+    // A retry may reuse the encoder sessions and the file name, so wait for both to be released.
+    await Promise.all(lanes.map((lane) => lane.cancelled));
 
     return targets.map((target): ClipperFormatRenderOutcome => {
       const configError = configFailures.get(target);
@@ -574,7 +607,7 @@ export async function renderClipperFormats(
       if (lane.failure) {
         // Cancelling the outputs on abort can surface as encoder errors; report the abort itself.
         const aborted = parentSignal?.aborted ? new DOMException("Conversion aborted", "AbortError") : null;
-        return { ok: false, error: aborted ?? lane.failure.error };
+        return { ok: false, error: aborted ?? lane.failure.error, source: lane.failure.source };
       }
       if (target.outputSink) return { ok: true, result: { kind: "disk-encoded" } };
       if (!(lane.outputTarget instanceof BufferTarget) || !lane.outputTarget.buffer) {
@@ -584,9 +617,8 @@ export async function renderClipperFormats(
     });
   } catch (error) {
     for (const lane of lanes) {
-      if (lane.output.state !== "finalized" && lane.output.state !== "canceled") {
-        await lane.output.cancel().catch(() => {});
-      }
+      if (lane.output.state !== "finalized") cancelLane(lane);
+      await lane.cancelled;
     }
     throw error;
   } finally {

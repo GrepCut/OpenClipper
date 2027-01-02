@@ -15,12 +15,16 @@ export async function resolveClipperEncoderConfig(
   height: number,
   bitrate: number,
   signal?: AbortSignal,
+  /** Skip the hardware encoder after it has failed on this machine. */
+  preferSoftware = false,
 ): Promise<VideoEncodingConfig> {
   const macroblocks = Math.ceil(width / 16) * Math.ceil(height / 16);
   const level = LEVELS.find(([blocks, bits]) => macroblocks <= blocks && bitrate <= bits)?.[2];
   if (!level) throw new Error(`H.264 output parameters exceed supported levels (${width}×${height}).`);
   const mac = isTauri() && globalThis.navigator?.userAgent.includes("Macintosh");
-  const acceleration = mac
+  const acceleration = preferSoftware
+    ? (["prefer-software", "no-preference"] as const)
+    : mac
     ? (["prefer-hardware", "no-preference", "prefer-software"] as const)
     : (["no-preference", "prefer-software"] as const);
   for (const profile of ["6400", "4d00", "4200"]) {

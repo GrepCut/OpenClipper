@@ -28,7 +28,7 @@ const progressTitles: Record<YouTubeImportProgress["phase"], string> = {
 
 const progressLabels: Record<YouTubeImportProgress["phase"], string> = {
   resolve: "Checking the YouTube video…",
-  download: "Downloading to your Downloads folder…",
+  download: "Downloading the video…",
   prepare: "Preparing the video for editing…",
 };
 
@@ -192,7 +192,7 @@ export function ClipperSourcePicker({
   const headerSubtitle = progress
     ? null
     : downloaded
-      ? "Saved to your Downloads folder."
+      ? `Saved to your ${downloaded.folderName} folder.`
       : "The video is saved to your Downloads folder.";
 
   return (

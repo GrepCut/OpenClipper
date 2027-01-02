@@ -5,7 +5,7 @@ import { renderClipperFormats, type ClipperClipWindow, type ClipperFormatRenderO
 import type { RenderClipperResult } from "../../engine/render/index";
 import type { ClipperFrameContext } from "../../engine/render/index";
 import { isTauri } from "../../../../shared/utils/platform.util";
-import { clipperTimer } from "../../shared/logger.util";
+import { clipperTimer, clipperWarn } from "../../shared/logger.util";
 import type { PipelineReporter } from "../reporter.util";
 import type { ClipperSession } from "../session.util";
 import { findClipByIndex, type ClipperGeneratedClip } from "../../engine/segmentation";
@@ -15,13 +15,19 @@ import {
   createClipperExportSink,
 } from "../../persistence/export-files.util";
 import { ClipperExportRegistrationError, persistClipperExport } from "../../persistence/clipper-export-persist.util";
-import { prepareExportMedia } from "../../lib/media/media-preflight.util";
+import { MediaPreflightError, prepareExportMedia } from "../../lib/media/media-preflight.util";
+import { ensureSoftwareAacEncoder } from "../../lib/convert/aac-encoder.util";
+import { extractClipperSegmentToProjectData } from "../../persistence/project-data-files.util";
+import { CLIPPER_TRIMMED_SEGMENT_FILE, getNativeFilePath } from "../../platform/native-source.util";
 import { resolveFilePlayableUrl } from "../../persistence/tauri-media.util";
 import { metadataFieldsFromExportRecord } from "../../hooks/clipper-pipeline/export-manifest-resolve.util";
 import { withClipperProjectWrite } from "../../persistence/project-write-lifecycle.util";
 import { renderProgressKey } from "../../shared/render-progress.util";
 import {
   createRenderFailureReporter,
+  describeCodecError,
+  osErrorCodeOf,
+  reportRenderRecovery,
   type RenderDiagnostics,
   type RenderFailureDetails,
   type RenderFailureReporter,
@@ -186,6 +192,41 @@ export interface RenderClipJobOutcome {
   error: unknown;
 }
 
+const RETRYABLE_CODEC_ERRORS = new Set(["EncodingError", "OperationError", "InvalidStateError"]);
+
+/** After this many rescued clips the hardware encoder is not tried again in the session. */
+const HARDWARE_ENCODER_STRIKES = 2;
+const hardwareEncoderStrikes = new WeakMap<ClipperSession, number>();
+
+/** An encoder died; the source and the disk are fine. Decoder failures are resumed in place instead. */
+function isRetryableEncoderFailure(
+  outcome: ClipperFormatRenderOutcome,
+): outcome is Extract<ClipperFormatRenderOutcome, { ok: false }> {
+  return !outcome.ok
+    && outcome.source !== undefined
+    && outcome.source !== "decoder"
+    && outcome.error instanceof DOMException
+    && RETRYABLE_CODEC_ERRORS.has(outcome.error.name);
+}
+
+/** Cuts the range file again when it disappeared and the original source is still there. */
+async function rebuildMissingRangeFile(session: ClipperSession, projectId: string): Promise<File | null> {
+  const rangePath = session.rangeTrimmedFile && getNativeFilePath(session.rangeTrimmedFile);
+  const sourcePath = getNativeFilePath(session.sourceFile);
+  // Only our own cut can be recreated; a range that is the source itself cannot.
+  if (!isTauri() || !rangePath || !sourcePath || rangePath === sourcePath) return null;
+  if (rangePath.split(/[/\\]/).pop() !== CLIPPER_TRIMMED_SEGMENT_FILE) return null;
+  try {
+    const { file } = await extractClipperSegmentToProjectData(
+      projectId, sourcePath, session.rangeStart, session.rangeEnd,
+    );
+    return file;
+  } catch (error) {
+    clipperWarn("render: could not rebuild the range file", { osErrorCode: osErrorCodeOf(error) });
+    return null;
+  }
+}
+
 /** Renders all enabled export formats for one generated clip (windowed from range file). */
 async function renderClipJob(
   session: ClipperSession,
@@ -202,10 +243,20 @@ async function renderClipJob(
   if (formats.length === 0) throw new Error("Select at least one export format.");
   let rangeFile: File;
   try {
-    rangeFile = await prepareExportMedia(session.rangeTrimmedFile, input.projectId, options.signal, (ratio) => {
+    const prepareRange = (file: File) => prepareExportMedia(file, input.projectId, options.signal, (ratio) => {
       reporter.stage("rendering", "Preparing a compatible video copy…");
       reporter.stageProgress(ratio);
     });
+    try {
+      rangeFile = await prepareRange(session.rangeTrimmedFile);
+    } catch (error) {
+      if (!(error instanceof MediaPreflightError) || error.code !== "missing-file") throw error;
+      const rebuilt = await rebuildMissingRangeFile(session, input.projectId);
+      options.signal.throwIfAborted();
+      if (!rebuilt) throw error;
+      rangeFile = await prepareRange(rebuilt);
+      reportRenderRecovery("range-rebuilt", { clipIndex: input.clipIndex, osErrorCode: osErrorCodeOf(error) });
+    }
     if (rangeFile !== session.rangeTrimmedFile) {
       const videoUrl = await resolveFilePlayableUrl(rangeFile);
       options.signal.throwIfAborted();
@@ -229,9 +280,11 @@ async function renderClipJob(
   const prepared = await Promise.all(
     formats.map((formatDef) => prepareFormatRender(formatDef, frameContext, input, runId)),
   );
-  const ready = prepared.filter((item) => !item.prepareFailure);
   const outcomes = new Map<PreparedFormatRender, ClipperFormatRenderOutcome>();
-  if (ready.length > 0) {
+  const renderPrepared = async (items: PreparedFormatRender[], preferSoftware: boolean): Promise<void> => {
+    const ready = items.filter((item) => !item.prepareFailure);
+    if (ready.length === 0) return;
+    for (const item of ready) item.diagnostics.softwareEncoder = preferSoftware;
     // One decode of the range file feeds the encoders of all formats for this clip.
     try {
       const rendered = await renderClipperFormats(
@@ -244,12 +297,53 @@ async function renderClipJob(
           onDiagnostics: (details: RenderDiagnostics) => Object.assign(item.diagnostics, details),
         })),
         frameContext,
-        { signal: options.signal, clipWindow },
+        {
+          signal: options.signal,
+          clipWindow,
+          preferSoftware,
+          onDecoderRecovered: (error) => reportRenderRecovery("software-decoder", {
+            ...ready[0]!.diagnostics, failureSource: "decoder", firstError: describeCodecError(error),
+          }),
+        },
       );
       ready.forEach((item, index) => outcomes.set(item, rendered[index]!));
     } catch (error) {
       for (const item of ready) outcomes.set(item, { ok: false, error });
     }
+  };
+
+  const strikes = hardwareEncoderStrikes.get(session) ?? 0;
+  const startInSoftware = strikes >= HARDWARE_ENCODER_STRIKES;
+  await renderPrepared(prepared, startInSoftware);
+
+  // Chromium cannot always move a running encode from hardware to software, and a failed encoder
+  // cannot be replaced inside a started MP4, so the affected formats are encoded once more.
+  const failed = prepared.flatMap((item, index) => {
+    const outcome = outcomes.get(item);
+    return outcome && isRetryableEncoderFailure(outcome) ? [{ item, index, outcome }] : [];
+  });
+  if (failed.length > 0 && !options.signal.aborted) {
+    const videoSuspected = failed.some(({ outcome }) => outcome.source !== "audio");
+    if (failed.some(({ outcome }) => outcome.source !== "video")) {
+      await ensureSoftwareAacEncoder().catch((error: unknown) => {
+        clipperWarn("render: software AAC encoder unavailable", { error: String(error) });
+      });
+    }
+    const retries = await Promise.all(failed.map(async ({ item, index, outcome }) => {
+      item.endTimer();
+      await item.sink?.abort().catch(() => {});
+      const retry = await prepareFormatRender(item.formatDef, frameContext, input, runId);
+      retry.diagnostics.firstError = describeCodecError(outcome.error);
+      prepared[index] = retry;
+      return { retry, source: outcome.source };
+    }));
+    await renderPrepared(retries.map(({ retry }) => retry), startInSoftware || videoSuspected);
+
+    const recovered = retries.filter(({ retry }) => outcomes.get(retry)?.ok);
+    for (const { retry, source } of recovered) {
+      reportRenderRecovery("software-encoder", { ...retry.diagnostics, failureSource: source });
+    }
+    if (recovered.some(({ source }) => source !== "audio")) hardwareEncoderStrikes.set(session, strikes + 1);
   }
 
   const settled: PromiseSettledResult<ClipperFormatResult>[] = [];
@@ -257,7 +351,10 @@ async function renderClipJob(
     try {
       if (item.prepareFailure) throw item.prepareFailure.error;
       const outcome = outcomes.get(item)!;
-      if (!outcome.ok) throw outcome.error;
+      if (!outcome.ok) {
+        item.diagnostics.failureSource = outcome.source;
+        throw outcome.error;
+      }
       const result = await finishFormatResult(item, outcome.result, clip, envelope, input, previewUrls);
       item.endTimer();
       settled.push({ status: "fulfilled", value: result });

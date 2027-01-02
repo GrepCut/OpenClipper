@@ -19,6 +19,8 @@ export interface YouTubeImportProgress {
 export interface DownloadedYouTubeSource {
   filePath: string;
   fileName: string;
+  /** Folder the video was saved to; not always Downloads. */
+  folderName: string;
 }
 
 /** Loose check used by the UI: any well-formed http(s) URL. The backend reports anything it cannot import. */
@@ -119,7 +121,7 @@ export async function openDownloadedYouTubeSource(options: {
         throw new DOMException("Import cancelled.", "AbortError");
       }
       reportYouTubeImportError("ingest_failed", "save", version);
-      throw new Error("The video was saved to your Downloads folder, but it could not be opened for editing.");
+      throw new Error(`The video was saved to your ${downloaded.folderName} folder, but it could not be opened for editing.`);
     }
   });
 }
