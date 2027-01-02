@@ -13,7 +13,10 @@ import {
 import { appToast } from "../../../shared/utils/toast.service";
 import { isEditableKeyboardTarget } from "../shared/keyboard-target.util";
 import { useClipperUi } from "../shared/use-clipper-ui.hook";
-import { clipperTheme } from "../shared/theme.util";
+import { clipperTheme, playingWordCss } from "../shared/theme.util";
+import { useTranscriptTextSizeStore } from "../shared/use-transcript-text-size.store";
+import { usePlaybackWordHighlight } from "../hooks/use-playback-word-highlight.hook";
+import { useClipperPreviewVideo } from "./clipper-preview-video.context";
 import { ClipperTranscriptEmpty } from "./clipper-transcript-empty.component";
 import { nearestWordIndexFromPointer } from "./clipper-transcript-word-pointer.util";
 import { useClipperTranscriptEdit } from "./clipper-transcript-edit.context";
@@ -34,6 +37,8 @@ export interface ClipperInlineTranscriptProps {
   onWordClick?: (absoluteTimeSec: number) => void;
   /** `rangeWords` index of each entry in `words` (-1 = unmatched); enables editing. */
   rangeIndices?: number[];
+  /** The preview plays this clip, so the spoken word is highlighted. */
+  playbackActive?: boolean;
 }
 
 interface WordSelection {
@@ -186,8 +191,11 @@ export const ClipperInlineTranscript: React.FC<
   emptyMessage = "No speech detected in this range.",
   onWordClick,
   rangeIndices,
+  playbackActive = false,
 }) => {
   const { theme } = useClipperUi();
+  const textSizePx = useTranscriptTextSizeStore((state) => state.textSizePx);
+  const previewVideo = useClipperPreviewVideo();
   const edit = useClipperTranscriptEdit();
   const editable = Boolean(edit && rangeIndices && rangeIndices.length === words.length);
   const disabledSet = useMemo(
@@ -195,6 +203,14 @@ export const ClipperInlineTranscript: React.FC<
     [disabledRegionIds],
   );
   const transcriptRef = useRef<HTMLParagraphElement>(null);
+  usePlaybackWordHighlight({
+    video: previewVideo,
+    containerRef: transcriptRef,
+    words,
+    offsetSec: wordTimeOffsetSec,
+    indexAttribute: "data-word-index",
+    enabled: playbackActive,
+  });
   const markersByWordIndex = useMemo(
     () =>
       showCollageMarkers
@@ -501,7 +517,7 @@ export const ClipperInlineTranscript: React.FC<
     <Box position="relative">
       <Text
         ref={transcriptRef}
-        fontSize="sm"
+        fontSize={`${textSizePx}px`}
         color={theme.text.onBrandMuted}
         lineHeight="1.8"
         tabIndex={editable ? 0 : undefined}
@@ -524,7 +540,6 @@ export const ClipperInlineTranscript: React.FC<
             ? {
                 ...(editable ? { userSelect: "none" } : {}),
                 "& [data-word-index]": {
-                  transition: "color 100ms ease-out, background 100ms ease-out",
                   borderRadius: "3px",
                 },
                 "& [data-deleted]": {
@@ -536,10 +551,11 @@ export const ClipperInlineTranscript: React.FC<
                   color: theme.text.primary,
                 },
                 "@media (hover: hover)": {
-                  "& [data-word-index]:hover": {
+                  "& [data-word-index]:not([data-playing]):hover": {
                     color: clipperTheme.accentLight,
                   },
                 },
+                "& [data-word-index][data-playing]": playingWordCss,
               }
             : undefined
         }

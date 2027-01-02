@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Slider, VStack } from "@chakra-ui/react";
 import {
   localTimeToSourceTime,
   sourceTimeToLocalTime,
 } from "../../engine/segmentation";
 import { clipperTheme } from "../../shared/theme.util";
+import { subscribeVideoTime } from "../../shared/video-time.util";
 import { useClipperUi } from "../../shared/use-clipper-ui.hook";
 import type { ClipperPreviewTimelineProps } from "./clipper-preview.types";
 
@@ -22,7 +23,6 @@ export const ClipperPreviewTimeline = React.memo(function ClipperPreviewTimeline
 }: ClipperPreviewTimelineProps) {
   const { theme } = useClipperUi();
   const [localPlayhead, setLocalPlayhead] = useState(() => Math.min(3, clipDuration * 0.15));
-  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
     setLocalPlayhead(Math.min(3, clipDuration * 0.15));
@@ -32,42 +32,11 @@ export const ClipperPreviewTimeline = React.memo(function ClipperPreviewTimeline
     const video = videoRef.current;
     if (!video) return;
 
-    const sync = () => {
+    return subscribeVideoTime(video, (timeSec) => {
       setLocalPlayhead(
-        Math.max(0, Math.min(clipDuration, sourceTimeToLocalTime(segments, video.currentTime))),
+        Math.max(0, Math.min(clipDuration, sourceTimeToLocalTime(segments, timeSec))),
       );
-    };
-    const loop = () => {
-      sync();
-      rafRef.current = requestAnimationFrame(loop);
-    };
-    const start = () => {
-      if (rafRef.current == null) rafRef.current = requestAnimationFrame(loop);
-    };
-    const stop = () => {
-      if (rafRef.current != null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      sync();
-    };
-
-    video.addEventListener("play", start);
-    video.addEventListener("pause", stop);
-    video.addEventListener("ended", stop);
-    video.addEventListener("seeked", sync);
-    if (!video.paused && !video.ended) start();
-
-    return () => {
-      video.removeEventListener("play", start);
-      video.removeEventListener("pause", stop);
-      video.removeEventListener("ended", stop);
-      video.removeEventListener("seeked", sync);
-      if (rafRef.current != null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
+    });
   }, [videoRef, segments, clipDuration, activeClipIndex]);
 
   const handleScrub = (localValue: number) => {

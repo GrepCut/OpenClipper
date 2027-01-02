@@ -377,6 +377,7 @@ export const ClipperClipSelector: React.FC<ClipperClipSelectorProps> = ({
                       showCollageMarkers={showCollageMarkers}
                       emptyMessage="No transcript for this clip."
                       rangeIndices={canEditText ? block.rangeIndices : undefined}
+                      playbackActive={active}
                       onWordClick={
                         onSeekToTranscriptTime
                           ? (sourceTimeSec) =>

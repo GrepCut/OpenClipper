@@ -20,6 +20,7 @@ import { useClipperUi } from "../../shared/use-clipper-ui.hook";
 import { appToast } from "../../../../shared/utils/toast.service";
 import type { ClipperFrameContext } from "../../engine/types/render.types";
 import { ClipperSettingsDrawer, type ClipperSettingsDrawerPanel } from "../clipper-settings-drawer.component";
+import { ClipperPreviewVideoProvider } from "../clipper-preview-video.context";
 import { ClipperPreviewFormatsFooter } from "./formats-footer.component";
 import { ClipperPreviewHeroSection } from "./hero-section.component";
 import { OpenInStudioProgressModal } from "./open-in-studio-progress-modal.component";
@@ -257,18 +258,20 @@ export const ClipperPreview: React.FC<ClipperPreviewProps> = (props) => {
           onTogglePlay={togglePlay}
         />
 
-        <ClipperPreviewSidePanel
-          {...props}
-          theme={theme}
-          safeAutoPartsPreviews={safeAutoPartsPreviews}
-          safeAiPreviews={safeAiPreviews}
-          safeManualPreviews={safeManualPreviews}
-          collageRegions={collageRegions}
-          seekToTranscriptTime={seekToTranscriptTime}
-          pausePreview={pausePreview}
-          onOpenInStudio={handleOpenInStudio}
-          openingInStudio={openingInStudio}
-        />
+        <ClipperPreviewVideoProvider value={videoRef}>
+          <ClipperPreviewSidePanel
+            {...props}
+            theme={theme}
+            safeAutoPartsPreviews={safeAutoPartsPreviews}
+            safeAiPreviews={safeAiPreviews}
+            safeManualPreviews={safeManualPreviews}
+            collageRegions={collageRegions}
+            seekToTranscriptTime={seekToTranscriptTime}
+            pausePreview={pausePreview}
+            onOpenInStudio={handleOpenInStudio}
+            openingInStudio={openingInStudio}
+          />
+        </ClipperPreviewVideoProvider>
       </Box>
 
       <ClipperPreviewFormatsFooter

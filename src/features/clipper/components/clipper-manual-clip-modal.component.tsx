@@ -58,11 +58,6 @@ export function ClipperManualClipModal({
   const modalHint =
     range.playbackMode === "select" ? MANUAL_CLIP_SELECT_HINT : MANUAL_CLIP_WATCH_HINT;
 
-  const transcriptWords = useMemo(
-    () => words.map((word, index) => ({ word, index })),
-    [words],
-  );
-
   const { startIdx, endIdx } = range.selection;
   const frameContext = useMemo(() => {
     if (!isOpen || !getRangeFrameContext) return null;
@@ -179,7 +174,9 @@ export function ClipperManualClipModal({
           maxH={{ base: "280px", lg: "none" }}
         >
           <ClipperWordRangeTranscript
-            words={transcriptWords}
+            words={words}
+            video={range.video}
+            highlightPlayback={range.isPlaying || range.playbackMode === "watch"}
             selection={range.selection}
             onWordClick={range.handleWordClick}
           />

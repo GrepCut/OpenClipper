@@ -9,3 +9,4 @@ export type {
   WordMarginOptions,
 } from "../types/transcript.types";
 export * from "./transcript-edit.util";
+export * from "./active-word.util";

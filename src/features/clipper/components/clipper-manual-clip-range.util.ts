@@ -1,3 +1,4 @@
+import { lastStartedWordIndex } from "../engine/transcript";
 import type { WordCue } from "../lib/media/transcription-export.util";
 
 export interface WordRangeSelection {
@@ -49,18 +50,7 @@ export function timeRangeFromSelection(
 export function wordIndexAtTime(words: WordCue[], timeSec: number): number | null {
   if (!words.length) return null;
 
-  let lo = 0;
-  let hi = words.length - 1;
-  let idx = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (words[mid]!.start <= timeSec) {
-      idx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
+  const idx = lastStartedWordIndex(words, timeSec);
   if (idx === -1) return 0;
 
   const word = words[idx]!;

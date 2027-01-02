@@ -27,3 +27,15 @@ export const clipperTheme: FeatureTheme = {
   ctaTintRgb: "30,144,255",
   cardAccents: [...PURPLE_CARD_ACCENTS],
 };
+
+const PLAYING_WORD_BG = "#7CC7FF";
+
+/** Word currently spoken in the preview. Solid, to stand apart from translucent selections. */
+export const playingWordCss = {
+  background: PLAYING_WORD_BG,
+  color: "#06263F",
+  borderRadius: "3px",
+  // Shadow instead of padding, so the text does not shift as the highlight moves.
+  boxShadow: `0 0 0 2px ${PLAYING_WORD_BG}`,
+  opacity: 1,
+};

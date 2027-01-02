@@ -2,6 +2,7 @@ import { Text, VStack } from "@chakra-ui/react";
 import { useTheme } from "../../../theme";
 import { SecondaryMainTitle } from "../../../shared/fonts/secondary-main-title.font";
 import { TranscriptionSection } from "./settings/transcription-section.component";
+import { TranscriptTextSizeSection } from "./settings/transcript-text-size-section.component";
 import { FillMetadataAgentPromptSection } from "./settings/fill-metadata-agent-prompt-section.component";
 import { PlanSection } from "../../subscription/plan-section.component";
 import { AppUpdateCard } from "../../settings/app-update-card.component";
@@ -28,6 +29,7 @@ export function ClipperHomeSettingsView() {
       <PlanSection />
       <AppUpdateCard />
       <TranscriptionSection variant="flat" />
+      <TranscriptTextSizeSection />
       <FillMetadataAgentPromptSection />
       <DeleteAccountSection />
     </VStack>

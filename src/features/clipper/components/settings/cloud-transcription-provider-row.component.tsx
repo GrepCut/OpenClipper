@@ -47,6 +47,7 @@ export function CloudTranscriptionProviderRow({
 
   return (
     <Box
+      bg={mode === "dark" ? "whiteAlpha.50" : "white"}
       borderWidth="1px"
       borderStyle="solid"
       borderColor={borderColor}
