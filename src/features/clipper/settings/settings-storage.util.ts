@@ -4,7 +4,7 @@ import {
   type ClipperSettings,
   type ClipperTranscriptionEngine,
 } from "./settings.util";
-import type { GroqWhisperModel } from "../../../services/groq-whisper-models.util";
+import type { CloudWhisperModel } from "../../../services/cloud-whisper-models.util";
 import { parseStoredClipperSettings } from "../persistence/clipper-persistence-schemas.util";
 import { migrateEnabledFormatIds } from "../shared/formats.util";
 
@@ -52,11 +52,20 @@ export function saveTranscriptionEngine(engine: ClipperTranscriptionEngine): voi
 }
 
 /** Persists only the Groq model choice, keeping the rest of the settings. */
-export function saveGroqModel(groqModel: GroqWhisperModel): void {
+export function saveGroqModel(groqModel: CloudWhisperModel): void {
   const current = loadClipperSettings();
   saveClipperSettings({
     ...current,
     transcription: { ...current.transcription, groqModel },
+  });
+}
+
+/** Persists only the OpenRouter model choice, keeping the rest of the settings. */
+export function saveOpenrouterModel(openrouterModel: CloudWhisperModel): void {
+  const current = loadClipperSettings();
+  saveClipperSettings({
+    ...current,
+    transcription: { ...current.transcription, openrouterModel },
   });
 }
 

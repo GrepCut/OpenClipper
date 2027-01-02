@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { useAppUpdateStore } from "../../stores/use-app-update.store";
 import { useTheme } from "../../theme";
-import { SecondaryMainTitle } from "../../shared/fonts/secondary-main-title.font";
+import { SettingsCard, SettingsCardTitle } from "../../shared/components/settings-card.component";
 import { SpecificTitle } from "../../shared/fonts/specific-title.font";
 import { MainButton } from "../../shared/components/buttons/main-button.component";
 import { OutlinedActionButton } from "../../shared/components/buttons/outlined-action-button.component";
@@ -111,18 +111,7 @@ export function AppUpdateCard() {
   })();
 
   return (
-    <Box
-      bg={mode === "dark" ? "whiteAlpha.50" : "white"}
-      p={4}
-      borderRadius="2xl"
-      border="1px solid"
-      borderColor={mode === "dark" ? "whiteAlpha.100" : "gray.100"}
-      boxShadow={
-        mode === "dark"
-          ? "0 4px 24px rgba(0,0,0,0.2)"
-          : "0 4px 24px rgba(0,0,0,0.04)"
-      }
-    >
+    <SettingsCard>
       <VStack align="stretch" gap={4}>
         <Stack
           direction={{ base: "column", md: "row" }}
@@ -131,7 +120,7 @@ export function AppUpdateCard() {
           gap={4}
         >
           <Box>
-            <SecondaryMainTitle>Application updates</SecondaryMainTitle>
+            <SettingsCardTitle>Application updates</SettingsCardTitle>
             <Text fontSize="sm" color={theme.text.muted}>
               Check desktop releases and install the latest signed build.
             </Text>
@@ -285,6 +274,6 @@ export function AppUpdateCard() {
           </Box>
         ) : null}
       </VStack>
-    </Box>
+    </SettingsCard>
   );
 }

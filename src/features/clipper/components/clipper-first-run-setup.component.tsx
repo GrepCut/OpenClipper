@@ -98,7 +98,7 @@ export function ClipperFirstRunSetup({ readiness }: ClipperFirstRunSetupProps) {
             Set up Clipper first
           </Text>
           <Text color={theme.text.muted} fontSize="sm">
-            Download the vocals model, then a local speech model or a cloud API key.
+            Download the voice isolation model, then a local speech model or a cloud API key.
           </Text>
         </VStack>
 
@@ -118,11 +118,11 @@ export function ClipperFirstRunSetup({ readiness }: ClipperFirstRunSetupProps) {
               <SetupStep
                 step={1}
                 ready={vocalsReady}
-                title="Vocals isolate"
+                title="Voice isolation"
                 description="Separates vocals from the mix before transcription. ~67 MB."
               >
                 <ClipperFirstRunLocalModel
-                  name="Vocals isolate"
+                  name="Voice isolation"
                   buttonLabel="Download"
                   installedLabel="Installed"
                   downloading={vocals.downloading}

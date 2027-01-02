@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { SubscriptionInfo } from "../../services/types/payments.types";
 import { OutlinedActionButton } from "../../shared/components/buttons/outlined-action-button.component";
-import { SecondaryMainTitle } from "../../shared/fonts/secondary-main-title.font";
+import { SettingsCard, SettingsCardTitle } from "../../shared/components/settings-card.component";
 import { SpecificTitle } from "../../shared/fonts/specific-title.font";
 import { SubscriptionTier, TIER_LABELS } from "../../shared/types/subscription-tier.types";
 import { useTheme } from "../../theme";
@@ -194,14 +194,7 @@ export function PlanSection() {
   ];
 
   return (
-    <Box
-      bg={isDark ? "whiteAlpha.50" : "white"}
-      p={4}
-      borderRadius="2xl"
-      border="1px solid"
-      borderColor={isDark ? "whiteAlpha.100" : "gray.100"}
-      boxShadow={isDark ? "0 4px 24px rgba(0,0,0,0.2)" : "0 4px 24px rgba(0,0,0,0.04)"}
-    >
+    <SettingsCard>
       <VStack align="stretch" gap={4}>
         <Stack
           direction={{ base: "column", md: "row" }}
@@ -210,7 +203,7 @@ export function PlanSection() {
           gap={4}
         >
           <Box>
-            <SecondaryMainTitle>Subscription</SecondaryMainTitle>
+            <SettingsCardTitle>Subscription</SettingsCardTitle>
             <Text fontSize="sm" color={theme.text.muted}>
               Manage your plan, scheduled changes and Paddle billing.
             </Text>
@@ -330,6 +323,6 @@ export function PlanSection() {
           onChanged={handleChanged}
         />
       ) : null}
-    </Box>
+    </SettingsCard>
   );
 }

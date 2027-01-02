@@ -1,7 +1,8 @@
 import React from "react";
-import { HStack, Text, VStack, useDisclosure } from "@chakra-ui/react";
+import { HStack, StackSeparator, Text, VStack, useDisclosure } from "@chakra-ui/react";
 import { Download, Trash2 } from "lucide-react";
 import { OutlinedActionButton } from "../../../../shared/components/buttons/outlined-action-button.component";
+import { SettingsCard, SettingsCardHeader } from "../../../../shared/components/settings-card.component";
 import { formatDownloadCaption } from "../../shared/logger.util";
 import { useClipperUi } from "../../shared/use-clipper-ui.hook";
 import {
@@ -18,12 +19,13 @@ import { useVocalsIsolateModelStatus } from "../../hooks/use-vocals-isolate-mode
 import {
   loadClipperSettings,
   saveGroqModel,
+  saveOpenrouterModel,
   saveTranscriptionEngine,
 } from "../../settings/settings-storage.util";
 import {
-  GROQ_WHISPER_MODELS,
-  type GroqWhisperModel,
-} from "../../../../services/groq-whisper-models.util";
+  CLOUD_WHISPER_MODELS,
+  type CloudWhisperModel,
+} from "../../../../services/cloud-whisper-models.util";
 import type { ClipperTranscriptionEngine } from "../../settings/settings.util";
 
 interface TranscriptionSectionProps {
@@ -48,13 +50,22 @@ export const TranscriptionSection: React.FC<TranscriptionSectionProps> = ({
     setActiveEngine(engine);
   };
 
-  const [groqModel, setGroqModel] = React.useState<GroqWhisperModel>(
+  const [groqModel, setGroqModel] = React.useState<CloudWhisperModel>(
     () => loadClipperSettings().transcription.groqModel,
   );
 
-  const selectGroqModel = (next: GroqWhisperModel) => {
+  const selectGroqModel = (next: CloudWhisperModel) => {
     saveGroqModel(next);
     setGroqModel(next);
+  };
+
+  const [openrouterModel, setOpenrouterModel] = React.useState<CloudWhisperModel>(
+    () => loadClipperSettings().transcription.openrouterModel,
+  );
+
+  const selectOpenrouterModel = (next: CloudWhisperModel) => {
+    saveOpenrouterModel(next);
+    setOpenrouterModel(next);
   };
 
   const {
@@ -81,15 +92,15 @@ export const TranscriptionSection: React.FC<TranscriptionSectionProps> = ({
       isOpen={isDeleteVocalsOpen}
       onClose={onDeleteVocalsClose}
       onConfirm={demucs.handleDelete}
-      title="Delete vocals isolate model"
-      message="Remove UVR-MDX-NET-Voc_FT from this device? Vocals isolation will need the ~67 MB download again."
+      title="Delete voice isolation model"
+      message="Remove the voice isolation model from this device? You will need to download it again (~67 MB) before transcribing."
     />
   );
 
   const vocalsControls = (
     <TranscriptionModelRow
-      name="Vocals isolate (UVR-MDX-NET-Voc_FT)"
-      description="Runs MDX vocal separation before speech-to-text. GPU (DirectML) by default on Windows; set OPEN_CLIPPER_VOCALS_CPU=1 to force CPU."
+      name="Voice isolation"
+      description="Separates speech from music and background noise, so captions are more accurate. Needed for all transcription, local and cloud."
       size="~67 MB"
       badge={demucs.badge}
       provider={demucs.activeProvider}
@@ -102,7 +113,7 @@ export const TranscriptionSection: React.FC<TranscriptionSectionProps> = ({
       error={
         demucs.error ??
         (!demucs.installed && !demucs.downloading
-          ? "Download the vocals model before transcribing."
+          ? "Download this model before transcribing."
           : null)
       }
       onDownload={() => void demucs.handleDownload()}
@@ -113,64 +124,77 @@ export const TranscriptionSection: React.FC<TranscriptionSectionProps> = ({
   if (variant === "flat") {
     return (
       <>
-        {vocalsControls}
-        <TranscriptionModelRow
-          selected={activeEngine === "parakeet"}
-          onSelect={model.modelStatus?.installed ? () => selectEngine("parakeet") : undefined}
-          badge={model.badge}
-          provider={model.activeProvider}
-          showDownload={model.showDownload}
-          showDelete={model.showDelete}
-          downloading={model.downloading}
-          downloadProgress={model.downloadProgress}
-          downloadReceived={model.downloadReceived}
-          downloadTotal={model.downloadTotal}
-          error={model.error}
-          onDownload={() => void model.handleDownload()}
-          onDeleteOpen={onDeleteOpen}
-        />
-        <TranscriptionModelRow
-          name="Whisper Large v3 Turbo"
-          description="Higher-quality local speech-to-text via sherpa-onnx with DirectML. Loads only while transcribing."
-          size="~1.75 GB"
-          selected={activeEngine === "whisper"}
-          onSelect={whisper.installed ? () => selectEngine("whisper") : undefined}
-          badge={whisper.badge}
-          provider={whisper.activeProvider}
-          showDownload={whisper.showDownload}
-          showDelete={whisper.showDelete}
-          downloading={whisper.downloading}
-          downloadProgress={whisper.downloadProgress}
-          downloadReceived={whisper.downloadReceived}
-          downloadTotal={whisper.downloadTotal}
-          error={
-            whisper.error ??
-            (!whisper.installed && !whisper.downloading
-              ? "Whisper is not installed on this device yet."
-              : null)
-          }
-          onDownload={() => void whisper.handleDownload()}
-          onDeleteOpen={() => void whisper.handleDelete()}
-        />
-        <CloudTranscriptionProviderRow
-          provider="groq"
-          name="Groq Whisper"
-          description="Cloud speech-to-text via your Groq API key. Audio is vocals-isolated locally, then sent to Groq."
-          keyHint="Groq API key from console.groq.com"
-          selected={activeEngine === "groq"}
-          onSelect={() => selectEngine("groq")}
-          models={GROQ_WHISPER_MODELS}
-          selectedModel={groqModel}
-          onSelectModel={(id) => selectGroqModel(id as GroqWhisperModel)}
-        />
-        <CloudTranscriptionProviderRow
-          provider="openrouter"
-          name="OpenRouter Whisper Large v3 Turbo"
-          description="Cloud speech-to-text via your OpenRouter API key. Audio is vocals-isolated locally, then sent to OpenRouter."
-          keyHint="OpenRouter API key from openrouter.ai"
-          selected={activeEngine === "openrouter"}
-          onSelect={() => selectEngine("openrouter")}
-        />
+        <SettingsCard p={0} overflow="hidden">
+          <SettingsCardHeader title="Local models" />
+          <VStack align="stretch" gap={6} p={6} separator={<StackSeparator borderColor={theme.border.primary} />}>
+            {vocalsControls}
+            <TranscriptionModelRow
+              selected={activeEngine === "parakeet"}
+              onSelect={model.modelStatus?.installed ? () => selectEngine("parakeet") : undefined}
+              badge={model.badge}
+              provider={model.activeProvider}
+              showDownload={model.showDownload}
+              showDelete={model.showDelete}
+              downloading={model.downloading}
+              downloadProgress={model.downloadProgress}
+              downloadReceived={model.downloadReceived}
+              downloadTotal={model.downloadTotal}
+              error={model.error}
+              onDownload={() => void model.handleDownload()}
+              onDeleteOpen={onDeleteOpen}
+            />
+            <TranscriptionModelRow
+              name="Whisper Large v3 Turbo"
+              description="Creates captions on your computer. More accurate, but a larger download."
+              size="~1.75 GB"
+              selected={activeEngine === "whisper"}
+              onSelect={whisper.installed ? () => selectEngine("whisper") : undefined}
+              badge={whisper.badge}
+              provider={whisper.activeProvider}
+              showDownload={whisper.showDownload}
+              showDelete={whisper.showDelete}
+              downloading={whisper.downloading}
+              downloadProgress={whisper.downloadProgress}
+              downloadReceived={whisper.downloadReceived}
+              downloadTotal={whisper.downloadTotal}
+              error={
+                whisper.error ??
+                (!whisper.installed && !whisper.downloading
+                  ? "Whisper is not installed on this device yet."
+                  : null)
+              }
+              onDownload={() => void whisper.handleDownload()}
+              onDeleteOpen={() => void whisper.handleDelete()}
+            />
+          </VStack>
+        </SettingsCard>
+        <SettingsCard p={0} overflow="hidden">
+          <SettingsCardHeader title="Cloud providers" />
+          <VStack align="stretch" gap={6} p={6} separator={<StackSeparator borderColor={theme.border.primary} />}>
+            <CloudTranscriptionProviderRow
+              provider="groq"
+              name="Groq Whisper"
+              description="Creates captions online with your Groq API key. The audio of your video is sent to Groq."
+              keyHint="Groq API key from console.groq.com"
+              selected={activeEngine === "groq"}
+              onSelect={() => selectEngine("groq")}
+              models={CLOUD_WHISPER_MODELS}
+              selectedModel={groqModel}
+              onSelectModel={(id) => selectGroqModel(id as CloudWhisperModel)}
+            />
+            <CloudTranscriptionProviderRow
+              provider="openrouter"
+              name="OpenRouter Whisper"
+              description="Creates captions online with your OpenRouter API key. The audio of your video is sent to OpenRouter."
+              keyHint="OpenRouter API key from openrouter.ai"
+              selected={activeEngine === "openrouter"}
+              onSelect={() => selectEngine("openrouter")}
+              models={CLOUD_WHISPER_MODELS}
+              selectedModel={openrouterModel}
+              onSelectModel={(id) => selectOpenrouterModel(id as CloudWhisperModel)}
+            />
+          </VStack>
+        </SettingsCard>
         {deleteVocalsModal}
         {deleteModal}
       </>

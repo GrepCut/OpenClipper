@@ -1,7 +1,7 @@
 import { Box, HStack, IconButton, Text, VStack } from "@chakra-ui/react";
 import { Minus, Plus, RotateCcw } from "lucide-react";
 import { useTheme } from "../../../../theme";
-import { SecondaryMainTitle } from "../../../../shared/fonts/secondary-main-title.font";
+import { SettingsCard, SettingsCardTitle } from "../../../../shared/components/settings-card.component";
 import { OutlinedActionButton } from "../../../../shared/components/buttons/outlined-action-button.component";
 import { playingWordCss } from "../../shared/theme.util";
 import {
@@ -18,23 +18,11 @@ export function TranscriptTextSizeSection() {
   const setTextSizePx = useTranscriptTextSizeStore((state) => state.setTextSizePx);
 
   return (
-    <Box
-      w="full"
-      bg={mode === "dark" ? "whiteAlpha.50" : "white"}
-      p={4}
-      borderRadius="2xl"
-      border="1px solid"
-      borderColor={mode === "dark" ? "whiteAlpha.100" : "gray.100"}
-      boxShadow={
-        mode === "dark"
-          ? "0 4px 24px rgba(0,0,0,0.2)"
-          : "0 4px 24px rgba(0,0,0,0.04)"
-      }
-    >
+    <SettingsCard>
       <VStack align="stretch" gap={4}>
         <HStack justify="space-between" align="start" gap={4} flexWrap="wrap">
           <VStack align="start" gap={2} flex="1" minW="260px">
-            <SecondaryMainTitle>Transcript text size</SecondaryMainTitle>
+            <SettingsCardTitle>Transcript text size</SettingsCardTitle>
             <Text fontSize="sm" color={theme.text.muted} lineHeight="1.6">
               Only changes the transcript text you read and edit next to the video. The app
               interface and the captions in your exported videos stay the same.
@@ -115,6 +103,6 @@ export function TranscriptTextSizeSection() {
           </Text>
         </Box>
       </VStack>
-    </Box>
+    </SettingsCard>
   );
 }

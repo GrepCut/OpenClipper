@@ -46,25 +46,11 @@ export function CloudTranscriptionProviderRow({
   const canActivate = publicView.isKeyConfigured;
 
   return (
-    <Box
-      bg={mode === "dark" ? "whiteAlpha.50" : "white"}
-      borderWidth="1px"
-      borderStyle="solid"
-      borderColor={borderColor}
-      borderRadius="12px"
-      p={{ base: 6, md: 8 }}
-      w="full"
-    >
-      <VStack align="stretch" gap={6}>
+    <Box w="full">
+      <VStack align="stretch" gap={4}>
         <HStack align="start" justify="space-between" gap={6}>
-          <VStack align="start" gap={2} minW={0} flex={1}>
-            <Text
-              fontSize={{ base: "xl", md: "2xl" }}
-              fontWeight="semibold"
-              letterSpacing="-0.03em"
-              lineHeight="1.15"
-              color={theme.text.primary}
-            >
+          <VStack align="start" gap={1} minW={0} flex={1}>
+            <Text as="h4" fontSize="md" fontWeight="semibold" color={theme.text.primary}>
               {name}
             </Text>
             <Text fontSize="sm" color={theme.text.muted} lineHeight="1.6" maxW="36em">

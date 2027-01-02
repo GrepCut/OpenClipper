@@ -5,10 +5,10 @@ import {
 } from "../lib/captions/caption-presets.util";
 import { clamp } from '../lib/math.util';
 import {
-  DEFAULT_GROQ_WHISPER_MODEL,
-  isGroqWhisperModel,
-  type GroqWhisperModel,
-} from "../../../services/groq-whisper-models.util";
+  DEFAULT_CLOUD_WHISPER_MODEL,
+  isCloudWhisperModel,
+  type CloudWhisperModel,
+} from "../../../services/cloud-whisper-models.util";
 import { migrateEnabledFormatIds } from "../shared/formats.util";
 import {
   DEFAULT_CLIPPER_BRANDING_SETTINGS,
@@ -80,7 +80,9 @@ export interface ClipperTranscriptionSettings {
   engine: ClipperTranscriptionEngine;
   isolateVocals: ClipperIsolateVocalsMode;
   /** Model used when the Groq engine is active. */
-  groqModel: GroqWhisperModel;
+  groqModel: CloudWhisperModel;
+  /** Model used when the OpenRouter engine is active. */
+  openrouterModel: CloudWhisperModel;
 }
 
 export interface ClipperPublishSettings {
@@ -139,7 +141,8 @@ export const DEFAULT_CLIPPER_SETTINGS: ClipperSettings = {
   transcription: {
     engine: "parakeet",
     isolateVocals: "on",
-    groqModel: DEFAULT_GROQ_WHISPER_MODEL,
+    groqModel: DEFAULT_CLOUD_WHISPER_MODEL,
+    openrouterModel: DEFAULT_CLOUD_WHISPER_MODEL,
   },
   publish: {
     fillMetadataAgentPrompt: "",
@@ -222,9 +225,12 @@ export function mergeClipperSettings(
         partial.transcription?.isolateVocals === "off"
           ? partial.transcription.isolateVocals
           : base.transcription.isolateVocals,
-      groqModel: isGroqWhisperModel(partial.transcription?.groqModel)
+      groqModel: isCloudWhisperModel(partial.transcription?.groqModel)
         ? partial.transcription.groqModel
         : base.transcription.groqModel,
+      openrouterModel: isCloudWhisperModel(partial.transcription?.openrouterModel)
+        ? partial.transcription.openrouterModel
+        : base.transcription.openrouterModel,
     },
     publish: {
       fillMetadataAgentPrompt:

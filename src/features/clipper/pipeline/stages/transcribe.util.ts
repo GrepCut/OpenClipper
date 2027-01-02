@@ -10,7 +10,7 @@ import {
   type PreparedTranscriptionAudio,
 } from "../../engine/audio";
 import { buildWordCuesForTranscription } from "../../engine/transcript";
-import type { GroqWhisperModel } from "../../../../services/groq-whisper-models.util";
+import type { CloudWhisperModel } from "../../../../services/cloud-whisper-models.util";
 import { clipperLog } from "../../shared/logger.util";
 import { loadClipperSettings } from "../../settings/settings-storage.util";
 import type { WordCue } from "../../lib/media/transcription-export.util";
@@ -33,13 +33,13 @@ const INFER_WEIGHT = 0.55;
 
 function transcriptionModelLabel(
   engine: LocalTranscriptionEngine,
-  groqModel: GroqWhisperModel,
+  cloudModel: CloudWhisperModel,
 ): string {
   if (engine === "whisper") return "Whisper Turbo local";
-  if (engine === "groq") {
-    return groqModel === "whisper-large-v3" ? "Groq Whisper Large v3" : "Groq Whisper Turbo";
+  if (isCloudTranscriptionEngine(engine)) {
+    const provider = engine === "groq" ? "Groq" : "OpenRouter";
+    return `${provider} Whisper ${cloudModel === "whisper-large-v3" ? "Large v3" : "Turbo"}`;
   }
-  if (engine === "openrouter") return "OpenRouter Whisper";
   return "Parakeet local";
 }
 
@@ -58,7 +58,12 @@ export async function runTranscribeStage(
     existingWords,
     transcriptionEngine = "parakeet",
   } = input;
-  const { isolateVocals: isolateVocalsMode, groqModel } = loadClipperSettings().transcription;
+  const {
+    isolateVocals: isolateVocalsMode,
+    groqModel,
+    openrouterModel,
+  } = loadClipperSettings().transcription;
+  const cloudModel = transcriptionEngine === "openrouter" ? openrouterModel : groqModel;
   const isolateVocals = isolateVocalsMode === "on";
 
   if (trimUnchanged && existingWords.length > 0) {
@@ -73,7 +78,7 @@ export async function runTranscribeStage(
         clipEndSec: end,
         engine: transcriptionEngine,
         isolateVocals,
-        groqModel,
+        cloudModel,
       },
     );
     const words = buildWordCuesForTranscription(existing, clipDuration);
@@ -85,12 +90,12 @@ export async function runTranscribeStage(
   } catch (error) {
     clipperLog("transcribe: no cached transcription", {
       engine: transcriptionEngine,
-      groqModel,
+      cloudModel,
       reason: String(error),
     });
   }
 
-  const modelName = transcriptionModelLabel(transcriptionEngine, groqModel);
+  const modelName = transcriptionModelLabel(transcriptionEngine, cloudModel);
   const isCloud = isCloudTranscriptionEngine(transcriptionEngine);
   reporter.stage("transcribing", `Transcribing speech (${modelName})…`);
   reporter.stageProgress(0);
@@ -170,7 +175,7 @@ export async function runTranscribeStage(
       clipEndSec: end,
       engine: transcriptionEngine,
       isolateVocals,
-      groqModel,
+      cloudModel,
       onProgress: (progress) => {
         if (progress.phase === "isolating_vocals") {
           const detailLabel =

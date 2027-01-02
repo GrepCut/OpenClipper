@@ -7,12 +7,10 @@ import type { CloudTranscriptionProvider } from "./transcription-api-keys.servic
 import type { PreparedCloudAudioChunk } from "./cloud-transcribe-audio.util";
 
 import {
-  DEFAULT_GROQ_WHISPER_MODEL,
-  type GroqWhisperModel,
-} from "./groq-whisper-models.util";
+  DEFAULT_CLOUD_WHISPER_MODEL,
+  type CloudWhisperModel,
+} from "./cloud-whisper-models.util";
 
-export const GROQ_WHISPER_MODEL = DEFAULT_GROQ_WHISPER_MODEL;
-export const OPENROUTER_WHISPER_MODEL = "openai/whisper-large-v3-turbo";
 export const GROQ_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const CLOUD_FETCH_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -35,18 +33,26 @@ export interface CloudWhisperResponse {
 
 const PROVIDER_CONFIG: Record<
   CloudTranscriptionProvider,
-  { endpoint: string; model: string; openRouterHeaders?: boolean }
+  { endpoint: string; modelPrefix: string; openRouterHeaders?: boolean }
 > = {
   groq: {
     endpoint: "https://api.groq.com/openai/v1/audio/transcriptions",
-    model: GROQ_WHISPER_MODEL,
+    modelPrefix: "",
   },
   openrouter: {
     endpoint: "https://openrouter.ai/api/v1/audio/transcriptions",
-    model: OPENROUTER_WHISPER_MODEL,
+    modelPrefix: "openai/",
     openRouterHeaders: true,
   },
 };
+
+/** Model id in the provider's own naming, e.g. `openai/whisper-large-v3` on OpenRouter. */
+export function cloudModelId(
+  provider: CloudTranscriptionProvider,
+  model: CloudWhisperModel = DEFAULT_CLOUD_WHISPER_MODEL,
+): string {
+  return `${PROVIDER_CONFIG[provider].modelPrefix}${model}`;
+}
 
 function assertWordTimestamps(words: CloudWhisperWord[] | undefined): void {
   if (!words?.length) {
@@ -118,12 +124,11 @@ function buildFormData(
   audioBytes: Uint8Array,
   mimeType: string,
   filename: string,
-  groqModel?: GroqWhisperModel,
+  cloudModel?: CloudWhisperModel,
 ): FormData {
-  const config = PROVIDER_CONFIG[provider];
   const formData = new FormData();
   formData.append("file", new Blob([audioBytes], { type: mimeType }), filename);
-  formData.append("model", provider === "groq" && groqModel ? groqModel : config.model);
+  formData.append("model", cloudModelId(provider, cloudModel));
   formData.append("response_format", "verbose_json");
   formData.append("timestamp_granularities[]", "word");
   return formData;
@@ -152,7 +157,7 @@ export async function transcribeWithCloudProvider(
     mimeType?: string;
     filename?: string;
     timeOffsetSec?: number;
-    groqModel?: GroqWhisperModel;
+    cloudModel?: CloudWhisperModel;
     onProgress?: (phase: "uploading" | "waiting", ratio: number) => void;
   },
 ): Promise<Transcription> {
@@ -182,7 +187,7 @@ export async function transcribeWithCloudProvider(
   const response = await fetch(config.endpoint, {
     method: "POST",
     headers,
-    body: buildFormData(provider, audioBytes, mimeType, filename, options?.groqModel),
+    body: buildFormData(provider, audioBytes, mimeType, filename, options?.cloudModel),
     signal: cloudFetchSignal(options?.signal),
   });
 
@@ -209,7 +214,7 @@ export async function transcribeCloudAudioChunks(
   mediaFileId: string,
   options?: {
     signal?: AbortSignal;
-    groqModel?: GroqWhisperModel;
+    cloudModel?: CloudWhisperModel;
     onProgress?: (
       phase: "uploading" | "waiting",
       ratio: number,
@@ -237,7 +242,7 @@ export async function transcribeCloudAudioChunks(
         mimeType: "audio/mpeg",
         filename: `transcribe-audio-${chunk.index + 1}.mp3`,
         timeOffsetSec: chunk.startSec,
-        groqModel: options?.groqModel,
+        cloudModel: options?.cloudModel,
         onProgress: (phase, ratio) => {
           const overall =
             (chunk.index + ratio) / chunkCount;

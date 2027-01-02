@@ -42,7 +42,8 @@ const clipperSettingsSchema = z
       .object({
         engine: z.enum(["parakeet", "whisper", "groq", "openrouter"]),
         isolateVocals: z.enum(["on", "off"]),
-        groqModel: z.enum(["whisper-large-v3-turbo", "whisper-large-v3"]),
+        groqModel: z.string(),
+        openrouterModel: z.string(),
       })
       .partial()
       .optional(),

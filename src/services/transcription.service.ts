@@ -21,11 +21,10 @@ import {
 } from "../shared/utils/tauri-native-jobs.util";
 import { transcriptionApiKeysService } from "./transcription-api-keys.service";
 import {
-  GROQ_WHISPER_MODEL,
-  OPENROUTER_WHISPER_MODEL,
+  cloudModelId,
   transcribeCloudAudioChunks,
 } from "./cloud-transcription.service";
-import type { GroqWhisperModel } from "./groq-whisper-models.util";
+import type { CloudWhisperModel } from "./cloud-whisper-models.util";
 import { prepareCloudAudioChunks } from "./cloud-transcribe-audio.util";
 import type { ClipperTranscriptionEngine } from "../features/clipper/settings/settings.util";
 
@@ -55,15 +54,11 @@ const engineId = (engine: LocalTranscriptionEngine) => {
 const engineCacheId = (
   engine: LocalTranscriptionEngine,
   isolateVocals = false,
-  groqModel: GroqWhisperModel = GROQ_WHISPER_MODEL,
+  cloudModel?: CloudWhisperModel,
 ) => {
-  if (engine === "groq") {
+  if (isCloudTranscriptionEngine(engine)) {
     // Turbo keeps its original key so transcripts cached before the model picker stay valid.
-    const base = `${engineId(engine)}:${groqModel}`;
-    return isolateVocals ? `${base}:vocals-v2` : base;
-  }
-  if (engine === "openrouter") {
-    const base = `${engineId(engine)}:${OPENROUTER_WHISPER_MODEL}`;
+    const base = `${engineId(engine)}:${cloudModelId(engine, cloudModel)}`;
     return isolateVocals ? `${base}:vocals-v2` : base;
   }
   const base =
@@ -76,11 +71,11 @@ const rangeCacheKey = (
   end?: number,
   engine: LocalTranscriptionEngine = "parakeet",
   isolateVocals = false,
-  groqModel?: GroqWhisperModel,
+  cloudModel?: CloudWhisperModel,
 ) =>
   start == null || end == null
-    ? `full:${engineCacheId(engine, isolateVocals, groqModel)}`
-    : `${start.toFixed(3)}-${end.toFixed(3)}:${engineCacheId(engine, isolateVocals, groqModel)}`;
+    ? `full:${engineCacheId(engine, isolateVocals, cloudModel)}`
+    : `${start.toFixed(3)}-${end.toFixed(3)}:${engineCacheId(engine, isolateVocals, cloudModel)}`;
 
 async function cacheTranscription(
   projectId: string,
@@ -162,7 +157,7 @@ export const transcriptionService = {
       engine?: LocalTranscriptionEngine;
       language?: string;
       isolateVocals?: boolean;
-      groqModel?: GroqWhisperModel;
+      cloudModel?: CloudWhisperModel;
       onProgress?: (progress: LocalTranscriptionProgress) => void;
     },
   ): Promise<Transcription> => {
@@ -173,7 +168,7 @@ export const transcriptionService = {
       options?.clipEndSec,
       engine,
       isolateVocals,
-      options?.groqModel,
+      options?.cloudModel,
     );
     const cached = await localRecordGet<Transcription>(
       NAMESPACE,
@@ -251,7 +246,7 @@ export const transcriptionService = {
           mediaFileId,
           {
             signal: options?.signal,
-            groqModel: options?.groqModel,
+            cloudModel: options?.cloudModel,
             onProgress: (phase, ratio, chunkIndex, chunkCount) => {
               options?.onProgress?.({
                 phase,
@@ -333,7 +328,7 @@ export const transcriptionService = {
       clipEndSec?: number;
       engine?: LocalTranscriptionEngine;
       isolateVocals?: boolean;
-      groqModel?: GroqWhisperModel;
+      cloudModel?: CloudWhisperModel;
     },
   ): Promise<Transcription> => {
     const key = options
@@ -344,7 +339,7 @@ export const transcriptionService = {
             options.clipEndSec,
             options.engine,
             Boolean(options.isolateVocals),
-            options.groqModel,
+            options.cloudModel,
           ),
         )
       : latestKey(mediaFileId);
