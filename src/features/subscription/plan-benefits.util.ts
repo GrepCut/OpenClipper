@@ -15,13 +15,13 @@ export const PLAN_CARD_COPY: Record<
     name: "Starter",
     desc: "Publish your clips straight from the app.",
     period: "per month",
-    note: "Cancel anytime. + tax where applicable",
+    note: "Cancel anytime",
   },
   pro: {
     name: "Pro",
     desc: "Publish, and create faster with AI.",
     period: "per month",
-    note: "Cancel anytime. + tax where applicable",
+    note: "Cancel anytime",
   },
 };
 
@@ -50,7 +50,7 @@ function xPostsPerMonth(plan: PlanBenefits, { publishing }: PublicBenefits): str
   return Math.floor(plan.monthlyCredits / publishing.xCreditsPerPost).toLocaleString("en-US");
 }
 
-/** Feature lists of a card: publishing first, then what the same plan unlocks in GrepCut Studio. */
+/** Feature lists of a card: publishing first, then the AI credits that both apps share, then what the same plan unlocks in GrepCut Studio. */
 export function planFeatureGroups(
   plan: PlanBenefits,
   benefits: PublicBenefits,
@@ -71,6 +71,16 @@ export function planFeatureGroups(
       ],
     },
     {
+      title: "AI credits",
+      rows: [
+        {
+          label: "Posts to X and AI tools",
+          chip: `${plan.monthlyCredits.toLocaleString("en-US")}/mo`,
+          enabled: plan.monthlyCredits > 0,
+        },
+      ],
+    },
+    {
       title: "In GrepCut Studio",
       rows: [
         { label: "Edit with your own AI agent", enabled: has("agent_workspace") },
@@ -82,7 +92,7 @@ export function planFeatureGroups(
   ];
 }
 
-/** What happens after the trial, shown next to its button. The trial never has credits, so it has no posts to X. */
+/** What happens after the trial, shown under its button. Same wording as in GrepCut Studio. The trial never has credits, so it has no posts to X. */
 export function trialNote(plan: PlanBenefits): string {
-  return `Then $${plan.priceUsd}/mo, cancel anytime. Card required. Credits and posts to X start with your first payment.`;
+  return `Credits start with your first payment. $${plan.priceUsd}/mo after ${plan.trialDays} days, cancel anytime. Card required.`;
 }

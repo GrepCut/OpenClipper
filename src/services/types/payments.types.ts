@@ -7,6 +7,8 @@ export interface SubscriptionInfo {
   tier: SubscriptionTier;
   scheduledTier: SubscriptionTier | null;
   isTrialing: boolean;
+  /** Plan the running trial turns into, null without a trial. */
+  trialTier: SubscriptionTier | null;
   trialEligible: boolean;
   isPaddleManaged: boolean;
 }

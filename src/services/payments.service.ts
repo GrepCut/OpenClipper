@@ -40,6 +40,6 @@ export const paymentsService = {
   changePlan: (tier: SubscriptionTier) =>
     apiClient.post("/payments/subscription/change-plan", { tier }),
 
-  /** Ends the trial now and charges the full Pro price. */
+  /** Ends the trial now and charges the full price of its plan. */
   activateTrial: () => apiClient.post("/payments/subscription/activate-trial"),
 };

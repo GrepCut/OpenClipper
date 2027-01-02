@@ -41,9 +41,9 @@ export function isActivating(info: SubscriptionInfo): boolean {
   return info.isPaddleManaged && info.status === "active" && info.tier === SubscriptionTier.FREE;
 }
 
-/** The plan the person picked: the one they pay for, or Pro during the trial, which turns into it. */
+/** The plan the person picked: the one they pay for, or the one their trial turns into. */
 export function chosenTier(info: SubscriptionInfo): SubscriptionTier {
-  return info.isTrialing ? SubscriptionTier.PRO : info.tier;
+  return info.trialTier ?? info.tier;
 }
 
 /** Short name of the current plan, such as "Pro" or "Pro trial". */
@@ -66,9 +66,11 @@ export function resolvePlanAction(info: SubscriptionInfo | null, tier: PaidTier)
     return { kind: "none", label: isChosen ? `Ends on ${date}` : `Available after ${date}` };
   }
   if (info.isTrialing) {
-    return isChosen
-      ? { kind: "activate", label: `Start ${name} now` }
-      : { kind: "none", label: "Included in your trial" };
+    if (isChosen) return { kind: "activate", label: `Start ${name} now` };
+    return {
+      kind: "none",
+      label: hasAtLeastTier(chosenTier(info), tier) ? "Included in your trial" : `Available after ${date}`,
+    };
   }
   if (!info.isPaddleManaged) {
     return {

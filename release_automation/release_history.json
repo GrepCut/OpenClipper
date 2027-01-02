@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "active": {
-    "windows-x86_64": "26.12.2",
+    "windows-x86_64": "26.12.3",
     "darwin-aarch64": "26.11.6"
   },
   "releases": [
@@ -646,6 +646,29 @@
           "name": "Open Clipper_26.12.2_x64-setup.exe.sig",
           "size": 428,
           "sha256": "109cb72a18a138aec171c275e8323ac3d6895c903d066eeb33b25ae4e73fe59a"
+        }
+      ]
+    },
+    {
+      "version": "26.12.3",
+      "platform": "windows-x86_64",
+      "promotedAt": "2026-12-28T10:57:19Z",
+      "pubDate": "2026-12-28T10:57:19Z",
+      "baseUrl": "https://updates.openclipper.grepcut.com",
+      "notes": "Open Clipper desktop release",
+      "previousActiveVersion": "26.12.2",
+      "manifestPath": "r2_mirror/windows/x86_64/latest.json",
+      "releasePath": "r2_mirror/windows/x86_64/releases/26.12.3",
+      "files": [
+        {
+          "name": "Open Clipper_26.12.3_x64-setup.exe",
+          "size": 144296235,
+          "sha256": "19e858f2734a7cba5d15566cf5b3d7c16613b1554754f51836ce0aaa8e47b699"
+        },
+        {
+          "name": "Open Clipper_26.12.3_x64-setup.exe.sig",
+          "size": 428,
+          "sha256": "31065411bbe083cf4823f03ca4e8fff8f1afc3ed8821867c8032a7ce9d90cab2"
         }
       ]
     }

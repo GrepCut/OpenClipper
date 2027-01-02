@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, Grid, HStack, Text, VStack } from "@chakra-ui/react";
+import { Grid, Text, VStack } from "@chakra-ui/react";
 import { RotateCcw } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { paymentsService } from "../../services/payments.service";
@@ -34,7 +34,10 @@ import { PlanChangeDialog, type PlanChange } from "./plan-change-dialog.componen
 import { PAYWALL_Z_INDEX } from "./subscription.constants";
 import { useSubscriptionStore } from "./subscription.store";
 
-/** Guests see the plans like a Free account. Whether they can get a trial is known only after the login. */
+/** Fits the 1152px plans grid of GrepCut Studio plus the dialog padding and scrollbar. */
+const MODAL_WIDTH = "min(calc(100vw - 32px), 1208px)";
+
+/** Guests see the plans like a Free account. They see the trial too; whether they can get it is known only after the login. */
 const GUEST_INFO: SubscriptionInfo = {
   status: null,
   currentPeriodEnd: null,
@@ -42,19 +45,20 @@ const GUEST_INFO: SubscriptionInfo = {
   tier: SubscriptionTier.FREE,
   scheduledTier: null,
   isTrialing: false,
-  trialEligible: false,
+  trialTier: null,
+  trialEligible: true,
   isPaddleManaged: false,
 };
 
-function describePlans(info: SubscriptionInfo, platformName: string | null): string {
+/** Subscribers get a line on their billing state; without a plan the cards speak for themselves. */
+function describePlans(info: SubscriptionInfo): string | null {
   if (info.isTrialing)
     return "Your trial covers YouTube and TikTok. Posts to X use AI credits, which start with your first payment.";
   if (info.status === "past_due")
     return "Your last payment failed, so publishing is paused. Update your card to continue.";
   if (hasSubscription(info))
     return "A plan change starts with your next billing period, at the full price and with the full credits of the new plan.";
-  const target = platformName ?? "YouTube, TikTok and X";
-  return `Connecting accounts and publishing to ${target} needs a plan. Clipping and exporting to files stay free.`;
+  return null;
 }
 
 /** People come here to publish, which Starter covers; subscribers are pointed to Pro, never to a downgrade. */
@@ -146,6 +150,7 @@ export function PricingModal() {
   const renderPaidCard = (loaded: PublicBenefits, current: SubscriptionInfo, tier: PaidTier) => {
     const plan = planForTier(loaded, tier);
     const { kind, label } = resolvePlanAction(current, tier);
+    const offersTrial = kind === "checkout" && plan.trialDays > 0 && current.trialEligible;
     const handlers = {
       checkout: () => void subscribe(tier, false),
       billing: () => void openCustomerPortal(),
@@ -167,49 +172,24 @@ export function PricingModal() {
         plan={plan}
         isCurrent={hasSubscription(current) && chosenTier(current) === tier}
         isRecommended={recommendedTier(current) === tier}
-        note={PLAN_CARD_COPY[plan.tier].note}
-        primary={action}
+        note={offersTrial ? trialNote(plan) : PLAN_CARD_COPY[plan.tier].note}
+        primary={
+          offersTrial
+            ? {
+                label: `Start ${plan.trialDays}-day free trial`,
+                onClick: () => void subscribe(tier, true),
+                loading: pending?.tier === tier && pending.trial,
+                disabled: pending !== null,
+              }
+            : action
+        }
+        secondary={offersTrial ? action : undefined}
       />
     );
   };
 
-  /** Kept out of the cards, so a free trial of Pro does not compete with the recommended plan. */
-  const renderTrialOffer = (loaded: PublicBenefits, current: SubscriptionInfo) => {
-    const tier = SubscriptionTier.PRO;
-    const plan = planForTier(loaded, tier);
-    const canCheckout = resolvePlanAction(current, tier).kind === "checkout";
-    if (!canCheckout || plan.trialDays <= 0 || !current.trialEligible) return null;
-    return (
-      <HStack
-        justify="space-between"
-        gap={4}
-        px={4}
-        py={3}
-        borderRadius="2xl"
-        border="1px solid"
-        borderColor={theme.border.primary}
-      >
-        <Box minW={0}>
-          <Text fontSize="sm" fontWeight="semibold" color={theme.text.primary}>
-            Want the AI tools too? Try Pro free for {plan.trialDays} days.
-          </Text>
-          <Text fontSize="xs" color={theme.text.muted}>
-            {trialNote(plan)}
-          </Text>
-        </Box>
-        <OutlinedActionButton
-          flexShrink={0}
-          loading={pending?.tier === tier && pending.trial}
-          disabled={pending !== null}
-          onClick={() => void subscribe(tier, true)}
-        >
-          Start trial
-        </OutlinedActionButton>
-      </HStack>
-    );
-  };
-
   const platformName = platform ? PLATFORM_LABELS[platform] : null;
+  const description = info ? describePlans(info) : null;
   const failed = (benefitsFailed && !benefits) || (infoFailed && !info);
 
   return (
@@ -218,9 +198,10 @@ export function PricingModal() {
         isOpen={isOpen}
         onClose={close}
         title={platformName ? `Publish to ${platformName} from Open Clipper` : "Choose your plan"}
-        contentWidth="min(calc(100vw - 64px), 1120px)"
+        contentWidth={MODAL_WIDTH}
         zIndex={PAYWALL_Z_INDEX}
-        footer={<OutlinedActionButton onClick={close}>Not now</OutlinedActionButton>}
+        showCloseButton
+        isRoomy
       >
         {failed ? (
           <VStack gap={3} py={10}>
@@ -232,19 +213,20 @@ export function PricingModal() {
             </OutlinedActionButton>
           </VStack>
         ) : benefits && info ? (
-          <VStack align="stretch" gap={4}>
-            <Text fontSize="sm" color={theme.text.muted}>
-              {describePlans(info, platformName)}
-            </Text>
+          <VStack align="stretch" gap={5}>
+            {description ? (
+              <Text fontSize="sm" color={theme.text.muted}>
+                {description}
+              </Text>
+            ) : null}
             <Grid
               templateColumns={{ base: "1fr", md: "repeat(3, minmax(0, 1fr))" }}
-              gap={4}
+              gap={5}
               alignItems="stretch"
             >
               {renderFreeCard(benefits, info)}
               {PAID_TIERS.map((tier) => renderPaidCard(benefits, info, tier))}
             </Grid>
-            {renderTrialOffer(benefits, info)}
           </VStack>
         ) : (
           <VStack py={16}>

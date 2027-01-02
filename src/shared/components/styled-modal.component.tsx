@@ -1,4 +1,4 @@
-import { Dialog, Box, Flex, Portal, Tooltip } from "@chakra-ui/react";
+import { CloseButton, Dialog, Box, Flex, Portal, Tooltip } from "@chakra-ui/react";
 import { cloneElement, isValidElement, useId } from "react";
 import type { CSSProperties, ReactElement, ReactNode, SyntheticEvent } from "react";
 import { useTheme } from '../../theme';
@@ -34,6 +34,10 @@ interface StyledModalProps {
   onFormSubmit?: () => void;
   /** Overrides default dialog width, e.g. `min(calc(100vw - 64px), 1280px)`. */
   contentWidth?: string;
+  /** Shows an X in the top right corner, for dialogs without a cancel button. */
+  showCloseButton?: boolean;
+  /** Wider padding around the title and the content, for large showcase dialogs. */
+  isRoomy?: boolean;
 }
 
 type TauriNoDragStyle = CSSProperties & {
@@ -64,9 +68,12 @@ export function StyledModal({
   zIndex = 9999,
   onFormSubmit,
   contentWidth,
+  showCloseButton = false,
+  isRoomy = false,
 }: StyledModalProps) {
   const { theme, mode } = useTheme();
   const formId = useId();
+  const paddingX = isRoomy ? 6 : 3;
   const footerSubmit = getFooterSubmitProps(footer);
   const isDestructiveFooter = footerSubmit?.submitColorScheme === "red";
   const effectiveFormSubmit =
@@ -148,7 +155,12 @@ export function StyledModal({
               flex="1"
               position="relative"
             >
-              <Dialog.Header px={3} pt={3} pb={2}>
+              <Dialog.Header
+                pl={paddingX}
+                pr={showCloseButton ? 14 : paddingX}
+                pt={isRoomy ? 5 : 3}
+                pb={isRoomy ? 4 : 2}
+              >
                 <Flex w="full" align="center" columnGap={4} rowGap={1} wrap="wrap">
                   <Dialog.Title color={theme.text.primary}>
                     <SecondaryMainTitle fontSize="2xl">
@@ -174,9 +186,9 @@ export function StyledModal({
               {effectiveFormSubmit ? (
                 <Dialog.Body
                   color={theme.text.primary}
-                  px={3}
+                  px={paddingX}
                   pt={1}
-                  pb={3}
+                  pb={paddingX}
                   overflowY={scrollBehavior === "inside" ? "auto" : undefined}
                   flex="1"
                   css={{
@@ -201,9 +213,9 @@ export function StyledModal({
               ) : (
                 <Dialog.Body
                   color={theme.text.primary}
-                  px={3}
+                  px={paddingX}
                   pt={1}
-                  pb={3}
+                  pb={paddingX}
                   overflowY={scrollBehavior === "inside" ? "auto" : undefined}
                   flex="1"
                   css={{
@@ -223,11 +235,25 @@ export function StyledModal({
                 </Dialog.Body>
               )}
 
-              {!isLoading && <Dialog.CloseTrigger />}
+              {showCloseButton ? (
+                <CloseButton
+                  aria-label="Close"
+                  title="Close"
+                  size="sm"
+                  position="absolute"
+                  top={isRoomy ? 4.5 : 2.5}
+                  right={isRoomy ? 5 : 3}
+                  borderRadius="lg"
+                  color={theme.text.muted}
+                  _hover={{ bg: theme.dashboard.border, color: theme.text.primary }}
+                  disabled={isLoading}
+                  onClick={onClose}
+                />
+              ) : null}
             </Box>
 
             {footerContent && (
-              <Dialog.Footer px={3} pt={2} pb={3}>
+              <Dialog.Footer px={paddingX} pt={2} pb={paddingX}>
                 {footerContent}
               </Dialog.Footer>
             )}
